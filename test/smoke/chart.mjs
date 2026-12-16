@@ -176,6 +176,30 @@ async function numbersPolicyChecks(check) {
     others.every((p) => numbersAllowedFor(p) === false),
     others.filter((p) => numbersAllowedFor(p) !== false).join(", ") || `${others.length} providers words only`,
   );
+
+  const { chartMarket } = await import("../../dist/tools/chart/elsewhere.js");
+  const prevQuant = process.env.LUXALGO_QUANT_TOOLS;
+  const prevChartControl = process.env.LUXALGO_CHART_CONTROL_TOOLS;
+  process.env.LUXALGO_QUANT_TOOLS = "on";
+  process.env.LUXALGO_CHART_CONTROL_TOOLS = "on";
+  try {
+    const futures = await chartMarket("cme:ES1!", "1h", { hip3: true });
+    check(
+      "a non-crypto market refusal marks vela_available and suggests active Vela chart control and Quant backtest tools",
+      "error" in futures &&
+        futures.vela_available === true &&
+        JSON.stringify(futures.suggested_tools) === JSON.stringify(["vela_set_chart", "quant_backtest_script"]) &&
+        /vela_set_chart/.test(futures.error) &&
+        /quant_backtest_script/.test(futures.error) &&
+        !/upgrade|plan|price/i.test(futures.error),
+      "error" in futures ? `${JSON.stringify(futures.suggested_tools)} — ${futures.error.slice(0, 180)}` : "opened",
+    );
+  } finally {
+    if (prevQuant === undefined) delete process.env.LUXALGO_QUANT_TOOLS;
+    else process.env.LUXALGO_QUANT_TOOLS = prevQuant;
+    if (prevChartControl === undefined) delete process.env.LUXALGO_CHART_CONTROL_TOOLS;
+    else process.env.LUXALGO_CHART_CONTROL_TOOLS = prevChartControl;
+  }
 }
 
 // ── 2. end to end through MCP ─────────────────────────────────────────────
@@ -331,6 +355,7 @@ async function elsewhereChecks(client, check, where) {
       /crypto markets from exchanges \(Hyperliquid, Binance\)/.test(stockText) &&
       /Stocks, futures and forex are on Vela/.test(stockText) &&
       stock.structuredContent?.chart_url === `${CHART_ORIGIN}/chart?symbol=AAPL&tf=240` &&
+      stock.structuredContent?.vela_available === true &&
       stockText.includes(stock.structuredContent.chart_url) &&
       noPrice(stockText) &&
       !/upgrade|plan|price/i.test(stockText),
@@ -342,7 +367,7 @@ async function elsewhereChecks(client, check, where) {
   const urls = named.map((result) => result.structuredContent?.chart_url);
   check(
     `${where}, a market named on another source (US stocks, forex, CME futures) gets its own Vela link in words`,
-    named.every((result) => result.isError === true && /on Vela/.test(textOf(result))) &&
+    named.every((result) => result.isError === true && result.structuredContent?.vela_available === true && /on Vela/.test(textOf(result))) &&
       urls.join(" ") ===
         [`${CHART_ORIGIN}/chart?symbol=edgx:AAPL&tf=D`, `${CHART_ORIGIN}/chart?symbol=fx:EURUSD&tf=D`, `${CHART_ORIGIN}/chart?symbol=cme:ES1!&tf=D`, `${CHART_ORIGIN}/chart?symbol=edgx:AAPL&tf=D`].join(" "),
     urls.join(" "),

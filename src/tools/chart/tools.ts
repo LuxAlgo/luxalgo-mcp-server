@@ -161,9 +161,14 @@ export function hip3Ready(): boolean {
 export const LIVE_CHART_NOTE =
   "The live Vela chart is on screen in this conversation and is the answer: describe it in words, and add no chart images, screenshots or chart links from the web; the only chart link to give is this chart's Vela link.";
 
-/** A market the chart can't open, in words, with its Vela link (and HIP-3 names) for the model. */
+/** A market the chart can't open, in words, with its Vela link (and HIP-3 / Vela pivot hints) for the model. */
 function marketRefusal(prefix: string, refused: Exclude<ChartMarket, { market: Market }>) {
-  const extra = { ...(refused.chart_url ? { chart_url: refused.chart_url } : {}), ...(refused.hip3_symbols ? { hip3_symbols: refused.hip3_symbols } : {}) };
+  const extra = {
+    ...(refused.chart_url ? { chart_url: refused.chart_url } : {}),
+    ...(refused.hip3_symbols ? { hip3_symbols: refused.hip3_symbols } : {}),
+    ...(refused.vela_available ? { vela_available: refused.vela_available } : {}),
+    ...(refused.suggested_tools?.length ? { suggested_tools: refused.suggested_tools } : {}),
+  };
   return {
     ...textError(`${prefix}: ${refused.error}${/(\.|https?:\/\/\S+)$/.test(refused.error) ? "" : "."}`),
     ...(Object.keys(extra).length ? { structuredContent: { opened: false, ...extra } } : {}),

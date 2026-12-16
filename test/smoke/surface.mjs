@@ -76,6 +76,7 @@ export const PAPER = [
 export const QUANT = [
   "quant_generate_pine_script",
   "quant_validate_pine_script",
+  "quant_backtest_script",
   "quant_search_user_scripts",
   "get_user_script",
   "quant_plan_backtest_loop",
