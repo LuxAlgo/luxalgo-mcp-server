@@ -225,4 +225,28 @@ export async function run({ client, check, callJson, callStructured, httpUrl, ra
     instructions.includes("Vela") && instructions.includes("https://vela.luxalgo.com/chart") && instructions.includes("chart_url"),
     instructions ? `${instructions.length} chars` : "no instructions",
   );
+
+  // Public onboarding surface — llms.txt + revenue-first lazy-loaded mcp.luxalgo.com page.
+  const llmsTxt = await readFile(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  check(
+    "public/llms.txt gives agents the Streamable HTTP URL, Quant & Vela tools, and billing links",
+    llmsTxt.includes("https://mcp.luxalgo.com/mcp") &&
+      llmsTxt.includes("quant_generate_pine_script") &&
+      llmsTxt.includes("quant_backtest_script") &&
+      llmsTxt.includes("quant_start_backtest_loop") &&
+      llmsTxt.includes("vela_set_chart") &&
+      llmsTxt.includes("https://app.luxalgo.com/account/usage") &&
+      llmsTxt.includes("Pine Script®"),
+    `${llmsTxt.length} chars`,
+  );
+  const indexHtml = await readFile(new URL("../../public/index.html", import.meta.url), "utf8");
+  check(
+    "public/index.html leads with Quant & Vela MCP, links llms.txt & plans, and lazy-loads the ChatGPT demo",
+    indexHtml.includes("Quant &amp; Vela, inside your own AI.") &&
+      indexHtml.includes("https://mcp.luxalgo.com/llms.txt") &&
+      indexHtml.includes("https://www.luxalgo.com/pricing") &&
+      indexHtml.includes("function ensureMounted()") &&
+      !indexHtml.includes("const libs = Promise.all("),
+    `${indexHtml.length} chars`,
+  );
 }

@@ -1,0 +1,71 @@
+# LuxAlgo MCP — Agent Setup Guide
+
+Connect your AI coding agent or assistant to **Vela** (LuxAlgo's next-generation charting platform) and **Quant** (LuxAlgo's coding agent for Pine Script® v6, multi-asset server-side backtests, and autonomous Backtest Loops).
+
+## 1. Add the LuxAlgo MCP Server
+
+Remote Streamable HTTP endpoint (OAuth 2.1 — no API keys required):
+
+- **Server URL:** `https://mcp.luxalgo.com/mcp`
+- **Server name:** `luxalgo`
+
+### Claude Code
+```bash
+claude mcp add --transport http luxalgo https://mcp.luxalgo.com/mcp
+```
+Then run `/mcp` in Claude Code and sign in with your LuxAlgo account.
+
+### Codex
+```bash
+codex mcp add luxalgo --url https://mcp.luxalgo.com/mcp
+codex mcp login luxalgo
+```
+
+### Cursor
+Add to `.cursor/mcp.json`:
+```json
+{
+  "mcpServers": {
+    "luxalgo": {
+      "url": "https://mcp.luxalgo.com/mcp"
+    }
+  }
+}
+```
+Or open Cursor's one-click install link:
+`cursor://anysphere.cursor-deeplink/mcp/install?name=luxalgo&config=eyJ1cmwiOiJodHRwczovL21jcC5sdXhhbGdvLmNvbS9tY3AifQ%3D%3D`
+
+### VS Code / OpenClaw / Other Streamable HTTP MCP Clients
+Point your MCP client at:
+`https://mcp.luxalgo.com/mcp`
+
+### ChatGPT & Claude Apps
+- **ChatGPT:** Open Plugins, search **LuxAlgo**, and add the approved LuxAlgo app.
+- **Claude (web, desktop, mobile custom connector):** Add custom connector URL `https://claude.mcp.luxalgo.com/mcp`.
+
+## 2. Verify Connection
+
+Once added, call `luxalgo_account` to complete OAuth sign-in and confirm the member's LuxAlgo account is connected. If the member has Vela open (Web or Desktop), call `vela_read_chart` to inspect their active chart.
+
+## 3. Billing & Plan Usage
+
+- No separate API key is needed: LuxAlgo MCP uses the member's existing **LuxAlgo plan usage and extra usage**.
+- Manage usage or add extra usage: `https://app.luxalgo.com/account/usage`
+- Upgrade plans (Ultimate and Ultra unlock autonomous Backtest Loops and higher Quant usage): `https://app.luxalgo.com/account/plan`
+- Developer/B2B pay-per-use Pine Script® API: `https://quant.run`
+
+## 4. Which Tools to Call
+
+- **Write or repair verified Pine Script® v6:** `quant_generate_pine_script`, `quant_validate_pine_script`
+- **Fast single-run multi-asset backtest (CME futures, US stocks, forex, commodities, crypto):** `quant_backtest_script` (returns derived in-sample and held-out metrics only)
+- **Autonomous multi-strategy search (Ultimate & Ultra):** `quant_plan_backtest_loop` -> show the plan and wait for the member's confirmation -> `quant_start_backtest_loop` -> `quant_get_backtest_loop_info` / `quant_get_backtest_loop_strategy`
+- **Control the member's live Vela chart (Web & Desktop):** `vela_read_chart`, `vela_set_chart`, `vela_mark_up_chart`, `vela_draw_on_chart`, `vela_remove_drawings`, `vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`
+- **800+ LuxAlgo Library indicators & concepts:** `library_search`, `library_get_indicator`, `library_get_source_code`
+- **Trade Journal, Prop Firm Sim & Edge Stats:** `journal_*`, `propfirms_*`, `edge_*`
+- **Crypto in-chat chart (Hyperliquid / Binance):** `chart_open`, `chart_command` (for stocks, futures, and forex, pivot to `vela_set_chart` or `quant_backtest_script`)
+
+## 5. Ground Rules
+
+- Backtests and chart tools return derived statistics and structured chart state, never raw vendor OHLCV bar arrays.
+- Always show a Backtest Loop plan to the member and wait for explicit approval before calling `quant_start_backtest_loop`.
+- Never give personalized investment advice or guarantee trading outcomes.

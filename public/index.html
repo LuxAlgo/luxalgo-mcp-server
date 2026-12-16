@@ -3,27 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Vela, live in ChatGPT | LuxAlgo</title>
-    <meta name="description" content="Vela by LuxAlgo, live in ChatGPT: open a chart from a sentence and change it by asking, then sign in and work inside your own Vela. In ChatGPT and Claude: the Library, prop-firm challenge simulations, Edge Stats and your Trade Journal." />
+    <title>Quant &amp; Vela in Your AI | LuxAlgo MCP</title>
+    <meta name="description" content="Connect Claude Code, Codex, Cursor or ChatGPT to LuxAlgo MCP: write verified Pine Script® v6, run multi-asset server-side backtests on CME futures, US stocks, forex and crypto, launch Backtest Loops, and control your live Vela chart using your LuxAlgo plan usage." />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://mcp.luxalgo.com/" />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <link rel="preconnect" href="https://api.hyperliquid.xyz" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="LuxAlgo" />
     <meta property="og:url" content="https://mcp.luxalgo.com/" />
-    <meta property="og:title" content="Vela, live in ChatGPT | LuxAlgo" />
-    <meta property="og:description" content="Vela by LuxAlgo, live in your chat: open a chart from a sentence and change it by asking. Plus the Library, prop-firm simulations, Edge Stats and your Trade Journal." />
-    <meta property="og:image" content="https://www.luxalgo.com/api/og/page/?title=Vela%2C+live+in+your+chat.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Open+a+live+Vela+chart+in+ChatGPT+and+change+it+by+asking.&amp;u=%2Fmcp" />
+    <meta property="og:title" content="Quant &amp; Vela in Your AI | LuxAlgo MCP" />
+    <meta property="og:description" content="Write verified Pine Script® v6, backtest futures, stocks, forex and crypto server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
+    <meta property="og:image" content="https://www.luxalgo.com/api/og/page/?title=Quant+%26+Vela%2C+inside+your+own+AI.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Write+Pine+Script%C2%AE%2C+backtest+any+market+and+control+Vela+from+Claude%2C+ChatGPT%2C+Codex+or+Cursor.&amp;u=%2Fmcp" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Vela, live in your chat." />
+    <meta property="og:image:alt" content="Quant and Vela, inside your own AI." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@LuxAlgo" />
-    <meta name="twitter:title" content="Vela, live in ChatGPT | LuxAlgo" />
-    <meta name="twitter:description" content="Vela by LuxAlgo, live in your chat: open a chart from a sentence and change it by asking. Plus the Library, prop-firm simulations, Edge Stats and your Trade Journal." />
-    <meta name="twitter:image" content="https://www.luxalgo.com/api/og/page/?title=Vela%2C+live+in+your+chat.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Open+a+live+Vela+chart+in+ChatGPT+and+change+it+by+asking.&amp;u=%2Fmcp" />
+    <meta name="twitter:title" content="Quant &amp; Vela in Your AI | LuxAlgo MCP" />
+    <meta name="twitter:description" content="Write verified Pine Script® v6, backtest futures, stocks, forex and crypto server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
+    <meta name="twitter:image" content="https://www.luxalgo.com/api/og/page/?title=Quant+%26+Vela%2C+inside+your+own+AI.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Write+Pine+Script%C2%AE%2C+backtest+any+market+and+control+Vela+from+Claude%2C+ChatGPT%2C+Codex+or+Cursor.&amp;u=%2Fmcp" />
     <style>
       :root {
         color-scheme: light dark;
@@ -896,6 +894,220 @@
         white-space: nowrap;
         border: 0;
       }
+
+      /* Client logo bar & 1-line quick connect */
+      .logo-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem 1.25rem;
+        margin-top: 1.5rem;
+        color: var(--muted);
+        font-size: 0.86rem;
+        font-weight: 500;
+      }
+      .logo-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        color: var(--fg);
+      }
+      .logo-pill svg {
+        width: 1rem;
+        height: 1rem;
+        display: block;
+        flex: none;
+      }
+      .quick-connect {
+        margin-top: 1.75rem;
+        padding: 1.15rem 1.25rem;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 16px;
+        max-width: 48rem;
+      }
+      .quick-connect-label {
+        margin: 0 0 0.65rem;
+        font-size: 0.86rem;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .quick-connect-note {
+        margin: 0.65rem 0 0;
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+
+      /* Split-screen workflow preview (pure HTML/CSS, zero external JS cost) */
+      .split-preview {
+        margin-top: 2.25rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        overflow: hidden;
+        background: var(--surface);
+      }
+      @media (min-width: 860px) {
+        .split-preview {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+      }
+      .split-pane {
+        padding: 1.25rem 1.35rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+        min-width: 0;
+      }
+      .split-pane + .split-pane {
+        border-top: 1px solid var(--border);
+      }
+      @media (min-width: 860px) {
+        .split-pane + .split-pane {
+          border-top: 0;
+          border-left: 1px solid var(--border);
+        }
+      }
+      .pane-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .pane-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: 0.74rem;
+        color: var(--ok);
+        background: color-mix(in srgb, var(--ok) 12%, transparent);
+        padding: 0.15rem 0.55rem;
+        border-radius: 999px;
+      }
+      .pane-badge::before {
+        content: "";
+        width: 0.42rem;
+        height: 0.42rem;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .term-prompt {
+        margin: 0;
+        padding: 0.75rem 0.9rem;
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        font-size: 0.86rem;
+        color: var(--fg);
+      }
+      .term-prompt strong {
+        color: var(--accent);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        margin-right: 0.4rem;
+      }
+      .term-steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      .term-steps li {
+        display: flex;
+        align-items: baseline;
+        gap: 0.55rem;
+      }
+      .term-steps code {
+        font-size: 0.78rem;
+        color: var(--fg);
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 0.1rem 0.4rem;
+      }
+      .vela-stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.65rem;
+      }
+      .vela-stat {
+        padding: 0.7rem 0.85rem;
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+      .vela-stat-label {
+        display: block;
+        font-size: 0.74rem;
+        color: var(--muted);
+      }
+      .vela-stat-val {
+        display: block;
+        margin-top: 0.15rem;
+        font-size: 1.05rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      .vela-stat-val.pos {
+        color: var(--ok);
+      }
+      .vela-caption {
+        margin: auto 0 0;
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+
+      /* Plan usage tie-in cards */
+      .plan-grid {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      @media (min-width: 820px) {
+        .plan-grid {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      .plan-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+        padding: 1.35rem;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+      }
+      .plan-card.featured {
+        border-color: var(--border-strong);
+      }
+      .plan-card h3 {
+        margin: 0;
+        font-size: 1.05rem;
+      }
+      .plan-card p {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      .plan-card ul {
+        margin: 0.25rem 0 0;
+        padding-left: 1.15rem;
+        font-size: 0.88rem;
+        color: var(--muted);
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+      }
+      .plan-card strong {
+        color: var(--fg);
+      }
     </style>
   </head>
   <body>
@@ -912,6 +1124,7 @@
           <span>MCP</span>
         </a>
         <nav class="header-links" aria-label="Site">
+          <a class="plain" href="#plans">Plans</a>
           <a class="plain" href="https://github.com/LuxAlgo/luxalgo-mcp-server">GitHub</a>
           <a class="btn btn-primary btn-sm" href="https://vela.luxalgo.com/chart">Open Vela</a>
         </nav>
@@ -920,259 +1133,211 @@
 
     <main id="main">
       <div class="hero wrap">
-        <h1>Vela, live in your chat.</h1>
+        <p class="eyebrow">LuxAlgo MCP &middot; Bring your own AI</p>
+        <h1>Quant &amp; Vela, inside your own AI.</h1>
         <p class="lead">
-          We&rsquo;re the trading technology company that built <strong>Vela, the next-generation charting platform</strong>.
-          Add LuxAlgo to ChatGPT and ask for a chart: a live Vela chart opens right in the conversation,
-          and changes when you ask. Sign in, and your AI works inside your own Vela too. In Claude: the Library,
-          prop-firm simulations and your Trade Journal.
+          Connect <strong>Claude Code, Codex, Cursor, or ChatGPT</strong> to your LuxAlgo account. Write verified
+          <strong>Pine Script&reg; v6</strong>, backtest on CME futures, US stocks, forex and crypto, run autonomous
+          <strong>Backtest Loops</strong>, and control your live <strong>Vela</strong> chart &mdash; powered by your
+          LuxAlgo plan usage.
         </p>
-        <div class="cta">
-          <a class="btn btn-primary" href="#add">Add LuxAlgo to your AI</a>
-          <a class="btn btn-secondary" href="https://vela.luxalgo.com/chart">Open Vela</a>
+
+        <div class="logo-row" aria-label="Works with leading AI clients">
+          <span class="logo-pill">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zm-9.66-4.13a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0L4.04 14.04A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86L13.1 8.36l2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.4-.66zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/>
+            </svg>
+            ChatGPT &amp; Codex
+          </span>
+          <span class="logo-pill">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2l2.1 6.7L20.8 6l-4.5 5.4L22 14.5l-6.9.7L17 22l-5-4.9L7 22l1.9-6.8L2 14.5l5.7-3.1L3.2 6l6.7 2.7z"/>
+            </svg>
+            Claude &amp; Claude Code
+          </span>
+          <span class="logo-pill">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2L20.5 7v10L12 22l-8.5-5V7z"/>
+              <path d="M12 22V12m0 0l8.5-5M12 12L3.5 7"/>
+            </svg>
+            Cursor
+          </span>
+          <span class="logo-pill">Any MCP client</span>
         </div>
 
-        <figure class="demo" id="demo" aria-labelledby="demo-caption">
-          <figcaption class="demo-bar">
-            <span class="demo-tag">Demo</span>
-            <span id="demo-caption">
-              A replica of what you see in ChatGPT, not a screenshot: live Hyperliquid candles, drawn here by
-              the open-source core of Vela by LuxAlgo.
-            </span>
-          </figcaption>
-          <div class="thread">
-            <p class="msg pending" id="m1">
-              <span class="msg-text"><span class="ghost">Open a BTC 4h chart with RSI and a level at 80,000</span><span class="typed" aria-hidden="true"></span></span>
-            </p>
-            <p class="tool-status pending" id="s1"><span class="dot" aria-hidden="true"></span><span class="txt">Opening the Vela chart</span></p>
-
-            <div class="chart-card" id="card">
-              <div class="chart-head">
-                <span class="chart-title" id="chart-title">BTC on Hyperliquid &middot; 4 hour candles</span>
-                <span class="chart-live" id="chart-live">Live</span>
-                <button class="chip ask" id="ask" type="button" hidden>Ask about this</button>
-                <a class="chip" id="open" href="https://vela.luxalgo.com/chart?symbol=hyperliquid%3ABTC&amp;tf=4h">Open in Vela</a>
-                <button class="chip" id="full" type="button" hidden>Full screen</button>
-              </div>
-              <div class="chart-body">
-                <div class="chart-mount" id="mount" role="group" aria-label="Live Vela chart"></div>
-                <div class="chart-cover" id="cover"><p id="cover-text">Loading the live chart</p></div>
-              </div>
-            </div>
-
-            <p class="msg pending" id="m2">
-              <span class="msg-text"><span class="ghost">Switch it to ETH 1h and add a demand zone</span><span class="typed" aria-hidden="true"></span></span>
-            </p>
-            <p class="tool-status pending" id="s2"><span class="dot" aria-hidden="true"></span><span class="txt">Changing the chart</span></p>
-            <p class="msg pending" id="m3" hidden><span class="msg-text" id="m3-text"></span></p>
-
-            <div class="demo-foot">
-              <button class="btn btn-secondary btn-sm" id="next" type="button" hidden>Send the second request</button>
-              <button class="btn btn-secondary btn-sm" id="replay" type="button" hidden>Replay the demo</button>
-              <span class="note-inline" id="foot-note"></span>
-            </div>
+        <div class="quick-connect">
+          <p class="quick-connect-label">Paste this into Claude Code, Codex, Cursor, or any agent that runs commands:</p>
+          <div class="copy-row">
+            <code id="copy-llms-prompt">Read https://mcp.luxalgo.com/llms.txt and connect yourself to my LuxAlgo Vela account</code>
+            <button class="copy-btn" type="button" data-copy-target="copy-llms-prompt" aria-label="Copy the one-line agent connect prompt">Copy</button>
           </div>
-        </figure>
+          <p class="quick-connect-note">
+            No API keys. Signs in with your LuxAlgo account and uses your existing plan usage and extra usage.
+            <a href="#add">Using ChatGPT or the Claude app? Manual setup</a>
+          </p>
+        </div>
+
+        <div class="cta">
+          <a class="btn btn-primary" href="https://vela.luxalgo.com/chart">Open Vela</a>
+          <a class="btn btn-secondary" href="https://www.luxalgo.com/pricing">View plans</a>
+          <a class="btn btn-secondary" href="#add">Manual setup</a>
+        </div>
+
+        <div class="split-preview" aria-label="Example Claude Code and Vela Desktop side-by-side workflow">
+          <div class="split-pane">
+            <div class="pane-head">
+              <span>Claude Code / Codex</span>
+              <span>mcp.luxalgo.com</span>
+            </div>
+            <p class="term-prompt">
+              <strong>&gt;</strong>Write an NQ opening-range breakout strategy in Pine Script&reg; v6, backtest on CME futures, and load it on my Vela chart.
+            </p>
+            <ul class="term-steps">
+              <li><code>quant_generate_pine_script</code><span>Verified Pine Script&reg; v6 saved to My Scripts</span></li>
+              <li><code>quant_backtest_script</code><span>Server-side CME:NQ1! backtest (in-sample + held-out)</span></li>
+              <li><code>vela_set_chart</code><span>Switched Vela Desktop to CME:NQ1! &middot; 15m</span></li>
+              <li><code>vela_add_indicator</code><span>Loaded strategy live on your chart</span></li>
+            </ul>
+          </div>
+          <div class="split-pane">
+            <div class="pane-head">
+              <span>Vela Desktop &middot; CME:NQ1! &middot; 15m</span>
+              <span class="pane-badge">Synced live</span>
+            </div>
+            <div class="vela-stats">
+              <div class="vela-stat">
+                <span class="vela-stat-label">In-sample profit factor</span>
+                <span class="vela-stat-val pos">1.74</span>
+              </div>
+              <div class="vela-stat">
+                <span class="vela-stat-label">Held-out profit factor</span>
+                <span class="vela-stat-val pos">1.52</span>
+              </div>
+              <div class="vela-stat">
+                <span class="vela-stat-label">Closed trades</span>
+                <span class="vela-stat-val">148</span>
+              </div>
+              <div class="vela-stat">
+                <span class="vela-stat-label">Max drawdown</span>
+                <span class="vela-stat-val">6.8%</span>
+              </div>
+            </div>
+            <p class="vela-caption">
+              Illustrative workflow output. Backtests return derived statistics on past data, never predictions or investment advice.
+            </p>
+          </div>
+        </div>
       </div>
 
-      <section id="chat" aria-labelledby="chat-title">
+      <section id="quant" aria-labelledby="quant-title">
         <div class="wrap">
-          <h2 id="chat-title">Right here in your chat</h2>
+          <h2 id="quant-title">What generic AI can&rsquo;t do locally</h2>
           <p class="section-intro">
-            Ask for a chart in plain words. Your AI opens a live Vela chart in the conversation and edits that same
-            chart each time you ask for a change.
-          </p>
-          <div class="tools-grid three">
-            <article class="tool">
-              <h3>Open a live chart from a sentence</h3>
-              <p class="body">
-                Name a market and a timeframe. The chart opens in the chat, with candles streaming from the exchange
-                straight into your browser.
-              </p>
-              <p class="ask"><q>Show me SOL on the daily with MACD.</q></p>
-            </article>
-            <article class="tool">
-              <h3>Change it by asking</h3>
-              <p class="body">
-                Switch the symbol or timeframe, add or remove built-in indicators (RSI, MACD, moving average,
-                Bollinger Bands, ATR, Stochastic, VWAP, volume profile), draw levels and zones, or zoom to a date range.
-              </p>
-              <p class="ask"><q>Zoom to the last 3 months and mark resistance at 4,200.</q></p>
-            </article>
-            <article class="tool">
-              <h3>Full screen</h3>
-              <p class="body">
-                Expand the chart to full screen for a closer look, with the same pan, zoom and drawing tools, then go
-                back to the conversation.
-              </p>
-            </article>
-            <article class="tool">
-              <h3>&ldquo;Ask about this&rdquo; on any candle</h3>
-              <p class="body">
-                Click a candle and ask about it in one tap. The question goes to your AI with the market, the
-                timeframe and the time that candle opened.
-              </p>
-            </article>
-            <article class="tool">
-              <h3>&ldquo;Open in Vela&rdquo;</h3>
-              <p class="body">
-                Carry the same view into Vela, with the full platform around it: every drawing tool, multi-chart
-                workspaces and Quant, our coding agent, built in.
-              </p>
-            </article>
-            <article class="tool">
-              <h3>Crypto and 24/7 stocks</h3>
-              <p class="body">
-                Hyperliquid perpetuals, including Hyperliquid&rsquo;s 24/7 stock perpetuals such as TSLA, and Binance
-                spot, on candles from 1 minute to weekly. Opening a chart needs no account and no API key.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="library" aria-labelledby="library-title">
-        <div class="wrap">
-          <h2 id="library-title">The Library, on Vela</h2>
-          <p class="section-intro">The largest indicator library in trading, readable from your chat.</p>
-          <div class="library">
-            <div>
-              <p>
-                Each indicator and concept comes with its write-up: what it measures, the formula and how traders read
-                it, with the Pine Script&reg; source where it is published.
-              </p>
-              <p><strong>Every indicator opens on Vela.</strong> Your AI answers with a link to it on a Vela chart.</p>
-            </div>
-            <div>
-              <dl class="stats">
-                <div><dt>indicators</dt><dd>800+</dd></div>
-                <div><dt>concepts</dt><dd>800+</dd></div>
-              </dl>
-              <p class="ask" style="margin-top: 1.25rem"><q>Which Library indicators measure volatility? Open the first one on a chart.</q>
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="tools" aria-labelledby="tools-title">
-        <div class="wrap">
-          <h2 id="tools-title">Research</h2>
-          <p class="section-intro">The same connection answers with numbers you can check, and links you can open.</p>
-          <div class="tools-grid">
-            <article class="tool">
-              <h3>Prop-firm challenges</h3>
-              <p class="body">
-                Run a challenge thousands of times with your own stats or your real trades: the chance you pass, what it
-                is likely to cost, and the rule that ends most attempts. Compare firms side by side. Simulations, not
-                predictions or financial advice.
-              </p>
-              <p class="ask"><q>With a 45% win rate at 2R, which $50K challenge am I most likely to pass?</q></p>
-            </article>
-            <article class="tool">
-              <h3>Edge Stats</h3>
-              <p class="body">
-                Session statistics such as gap fills, opening-range breakouts and day-of-week effects, each with its
-                sample size and a 95% confidence interval, so you can see how often a setup actually worked.
-              </p>
-              <p class="ask"><q>How often does Bitcoin close green on a Monday?</q></p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="your-vela" aria-labelledby="your-vela-title">
-        <div class="wrap">
-          <h2 id="your-vela-title">Inside your Vela</h2>
-          <p class="section-intro">
-            Sign in with LuxAlgo and your AI works in your own Vela, as you, on your own data. It never places trades,
-            moves money or gives investment advice.
+            Anyone can ask an AI to guess trading code. LuxAlgo MCP plugs your AI into Quant, our coding agent,
+            licensed multi-asset data, and your live Vela workspace.
           </p>
           <div class="tools-grid">
             <article class="tool">
-              <h3>Your watchlists</h3>
+              <h3>Verified Pine Script&reg; v6 <span class="pill">Quant</span></h3>
               <p class="body">
-                Your AI builds new watchlists and adds or removes markets on the ones you have, the same lists you see
-                in Vela.
+                Generate, edit and repair indicators and strategies checked against our real Pine Script&reg; linter.
+                Passing scripts save directly to your LuxAlgo account.
               </p>
-              <p class="ask"><q>Make a watchlist called Majors with BTC, ETH and SOL.</q></p>
+              <p class="ask"><q>Write a VWAP pullback strategy in Pine Script&reg; v6 with ATR stops and save it to my account.</q></p>
             </article>
             <article class="tool">
-              <h3>Your saved layouts</h3>
+              <h3>Server-side multi-asset backtests <span class="pill">All markets</span></h3>
               <p class="body">
-                It pulls up your saved Vela layouts, each with the link that opens it in Vela.
+                Backtest any Pine Script&reg; strategy on CME futures, US stocks, forex, commodities and crypto in an
+                isolated sandbox &mdash; returning derived in-sample and held-out metrics with no local data feeds needed.
               </p>
-              <p class="ask"><q>Which layouts have I saved in Vela?</q></p>
+              <p class="ask"><q>Backtest this strategy on CME:NQ1! 15m from 2024 to 2026 with a 30% holdout.</q></p>
             </article>
             <article class="tool">
-              <h3>The chart you have open</h3>
+              <h3>Autonomous Backtest Loops <span class="pill">Ultimate &amp; Ultra</span></h3>
               <p class="body">
-                It looks at the chart you have open in Vela, as you see it, for markets streamed from an exchange,
-                and tells you what is on it.
+                Give your AI measurable goals (trades, win rate, profit factor, max drawdown) and Quant iterates strategy
+                after strategy in the background until it finds candidates that pass both in-sample and held-out data.
               </p>
-              <p class="ask"><q>Look at my chart in Vela: what do you see?</q></p>
+              <p class="ask"><q>Plan a backtest loop on ES1! 1h targeting profit factor &ge; 1.5 and at least 80 trades.</q></p>
             </article>
             <article class="tool">
-              <h3>Your trades</h3>
+              <h3>Live Vela chart control <span class="pill">Web &amp; Desktop</span></h3>
               <p class="body">
-                It reviews, logs and tags your trades in your LuxAlgo Trade Journal: performance, the P&amp;L calendar,
-                and breakdowns by weekday, time, symbol or tag.
+                Run Claude Code or Codex side by side with Vela Desktop or Web. Switch symbols and layouts, mark up
+                fair value gaps, liquidity and structure, add any of 800+ Library tools, and tune indicator settings.
               </p>
-              <p class="ask"><q>Where did I lose money last month? Tag my worst trade &ldquo;chased&rdquo;.</q></p>
+              <p class="ask"><q>Switch my Vela chart to NQ1! 15m, mark up today&rsquo;s fair value gaps, and add Smart Money Concepts.</q></p>
             </article>
           </div>
+        </div>
+      </section>
+
+      <section id="plans" aria-labelledby="plans-title">
+        <div class="wrap">
+          <h2 id="plans-title">Powered by your LuxAlgo plan</h2>
+          <p class="section-intro">
+            One account, one usage balance across Vela and every AI client you connect &mdash; no API keys to juggle.
+          </p>
+          <div class="plan-grid">
+            <article class="plan-card">
+              <h3>Free</h3>
+              <p>Start connecting Claude, ChatGPT, Codex or Cursor right away.</p>
+              <ul>
+                <li>Starter Quant plan usage (refills every 5 hours &amp; weekly)</li>
+                <li>Live Vela charts, Trade Journal &amp; free Library tools</li>
+                <li>Prop Firm Sim &amp; Edge Stats included</li>
+              </ul>
+            </article>
+            <article class="plan-card">
+              <h3>Essential &amp; Premium</h3>
+              <p>Built for active strategy building and multi-asset backtesting.</p>
+              <ul>
+                <li><strong>3&times; to 5&times; Free</strong> Quant plan usage + extra usage</li>
+                <li><strong>Live CME futures data</strong> &amp; full 800+ LuxAlgo Library</li>
+                <li>Deeper history &amp; Orderflow lookback on Vela</li>
+              </ul>
+            </article>
+            <article class="plan-card featured">
+              <h3>Ultimate &amp; Ultra</h3>
+              <p>Maximum Quant firepower for autonomous AI workflows.</p>
+              <ul>
+                <li><strong>2&times; to 8&times; Premium</strong> Quant plan usage + extra usage</li>
+                <li><strong>Autonomous Backtest Loops</strong> unlocked</li>
+                <li>Up to 50,000 historical bars &amp; full-history Orderflow</li>
+              </ul>
+            </article>
+          </div>
+          <div class="cta">
+            <a class="btn btn-primary" href="https://www.luxalgo.com/pricing">Compare plans</a>
+            <a class="btn btn-secondary" href="https://app.luxalgo.com/account/usage">Manage plan usage</a>
+          </div>
+          <p class="note">
+            Building a trading app or commercial integration that bills per API call instead of a member plan?
+            Use the pay-as-you-go developer API at <a href="https://quant.run">quant.run</a>.
+          </p>
         </div>
       </section>
 
       <section id="add" aria-labelledby="add-title">
         <div class="wrap">
-          <h2 id="add-title">Add it to</h2>
-          <p class="section-intro">Pick where you work. ChatGPT and the server URL carry everything on this page.</p>
+          <h2 id="add-title">Connect in 30 seconds</h2>
+          <p class="section-intro">Pick where you work. Sign in once with LuxAlgo OAuth and your AI acts as you.</p>
 
           <div class="add-grid">
-            <article class="card" aria-labelledby="chatgpt-title">
-              <div class="card-head">
-                <h3 id="chatgpt-title">ChatGPT</h3>
-                <span class="tag">In ChatGPT&rsquo;s Plugins</span>
-              </div>
-              <ol class="steps">
-                <li>Open <strong>Plugins</strong> in ChatGPT.</li>
-                <li>Search <strong>LuxAlgo</strong>.</li>
-                <li>Add it and start asking.</li>
-              </ol>
-              <p>The approved LuxAlgo app: the live chart, your Vela and the research tools.</p>
-              <div class="copy-row push">
-                <code id="copy-chatgpt">LuxAlgo</code>
-                <button class="copy-btn" type="button" data-copy-target="copy-chatgpt" aria-label="Copy the search term LuxAlgo">Copy</button>
-              </div>
-            </article>
-
-            <article class="card" aria-labelledby="claude-title">
-              <div class="card-head">
-                <h3 id="claude-title">Claude</h3>
-                <span class="tag">Custom connector</span>
-              </div>
-              <ol class="steps">
-                <li>Open <strong>Customize</strong>, then <strong>Connectors</strong>.</li>
-                <li>Select <strong>+</strong>, then <strong>Add custom connector</strong>.</li>
-                <li>Paste this URL and save.</li>
-              </ol>
-              <p>
-                Here: the Library, prop-firm simulations, Edge Stats and your Trade Journal. The live chart and your
-                Vela are in ChatGPT and on the server URL below.
-              </p>
-              <div class="copy-row push">
-                <code id="copy-claude">https://claude.mcp.luxalgo.com/mcp</code>
-                <button class="copy-btn" type="button" data-copy-target="copy-claude" aria-label="Copy the Claude connector URL">Copy</button>
-              </div>
-            </article>
-
             <article class="card wide" aria-labelledby="agents-title">
               <div class="card-head">
-                <h3 id="agents-title">Any agent or IDE</h3>
-                <span class="tag">Streamable HTTP, any MCP client</span>
+                <h3 id="agents-title">Claude Code, Codex, Cursor &amp; any MCP client</h3>
+                <span class="tag">Streamable HTTP &middot; OAuth 2.1</span>
               </div>
               <div class="clients">
+                <div class="client">
+                  <span class="client-label">One-line prompt <span>paste into any coding agent</span></span>
+                  <div class="copy-row">
+                    <code id="copy-llms-prompt-2">Read https://mcp.luxalgo.com/llms.txt and connect yourself to my LuxAlgo Vela account</code>
+                    <button class="copy-btn" type="button" data-copy-target="copy-llms-prompt-2" aria-label="Copy the agent prompt">Copy</button>
+                  </div>
+                </div>
                 <div class="client">
                   <span class="client-label">Server URL <span>for any MCP client</span></span>
                   <div class="copy-row">
@@ -1207,50 +1372,191 @@
                     <button class="copy-btn" type="button" data-copy-target="copy-cursor" aria-label="Copy the Cursor configuration">Copy</button>
                   </div>
                 </div>
+                <div class="client">
+                  <span class="client-label">Cursor one-click install</span>
+                  <p style="margin-bottom: 0.65rem">Install directly into Cursor with zero manual JSON editing.</p>
+                  <a class="btn btn-secondary btn-sm" href="cursor://anysphere.cursor-deeplink/mcp/install?name=luxalgo&amp;config=eyJ1cmwiOiJodHRwczovL21jcC5sdXhhbGdvLmNvbS9tY3AifQ%3D%3D">Add to Cursor</a>
+                </div>
+              </div>
+            </article>
+
+            <article class="card" aria-labelledby="chatgpt-title">
+              <div class="card-head">
+                <h3 id="chatgpt-title">ChatGPT</h3>
+                <span class="tag">In ChatGPT&rsquo;s Plugins</span>
+              </div>
+              <ol class="steps">
+                <li>Open <strong>Plugins</strong> in ChatGPT.</li>
+                <li>Search <strong>LuxAlgo</strong>.</li>
+                <li>Add it and sign in with your LuxAlgo account.</li>
+              </ol>
+              <p>Includes Quant, backtests, your Vela workspace, the live chart, Library, Edge Stats and Prop Firm Sim.</p>
+              <div class="copy-row push">
+                <code id="copy-chatgpt">LuxAlgo</code>
+                <button class="copy-btn" type="button" data-copy-target="copy-chatgpt" aria-label="Copy the search term LuxAlgo">Copy</button>
+              </div>
+            </article>
+
+            <article class="card" aria-labelledby="claude-title">
+              <div class="card-head">
+                <h3 id="claude-title">Claude</h3>
+                <span class="tag">Custom connector</span>
+              </div>
+              <ol class="steps">
+                <li>Open <strong>Customize</strong>, then <strong>Connectors</strong>.</li>
+                <li>Select <strong>+</strong>, then <strong>Add custom connector</strong>.</li>
+                <li>Paste this URL and save.</li>
+              </ol>
+              <p>
+                Connects the Library, Prop Firm Sim, Edge Stats and your Trade Journal inside the Claude app.
+                Use <code>mcp.luxalgo.com/mcp</code> in Claude Code for Quant, backtests and live Vela chart control.
+              </p>
+              <div class="copy-row push">
+                <code id="copy-claude">https://claude.mcp.luxalgo.com/mcp</code>
+                <button class="copy-btn" type="button" data-copy-target="copy-claude" aria-label="Copy the Claude connector URL">Copy</button>
               </div>
             </article>
           </div>
-
-          <p class="note">
-            No account needed to start. Your Vela and your Trade Journal ask you to sign in with LuxAlgo the first time
-            you use them, and then always act as you, on your own data.
-          </p>
           <p class="sr-only" aria-live="polite" id="copy-status"></p>
         </div>
       </section>
 
-      <section id="developers" aria-labelledby="dev-title">
-        <div class="wrap dev">
-          <div>
-            <h2 id="dev-title">Build with Vela&rsquo;s open-source core</h2>
-            <p>
-              The chart at the top of this page, like the one in your chat, is drawn by Vela&rsquo;s open-source core:
-              the charting library behind Vela, with its own WebGL2 renderer, drawing tools and keyless exchange
-              providers. Put it in your own app from <a href="https://velacharts.dev">velacharts.dev</a>.
-            </p>
-            <p>
-              Pair it with this server: <code>library_get_source_code</code> hands your agent an indicator&rsquo;s
-              Pine Script&reg; source, and Vela&rsquo;s open-source core runs it on a chart through PineTS
-              (<a href="https://github.com/LuxAlgo/luxalgo-mcp-server#build-your-own-vela">how</a>).
-            </p>
-            <ul class="links">
-              <li><a href="https://velacharts.dev">velacharts.dev</a></li>
-              <li><a href="https://github.com/LuxAlgo/Vela">Vela&rsquo;s open-source core on GitHub</a></li>
-              <li><a href="https://www.npmjs.com/package/@luxalgo/vela">@luxalgo/vela on npm</a></li>
-            </ul>
+      <section id="your-vela" aria-labelledby="your-vela-title">
+        <div class="wrap">
+          <h2 id="your-vela-title">Your whole trading workspace, connected</h2>
+          <p class="section-intro">
+            Beyond Quant and live chart control, the same connection reaches the LuxAlgo Library, your Trade Journal,
+            watchlists, saved layouts, Prop Firm Sim and Edge Stats. It never places live trades or moves money.
+          </p>
+          <div class="tools-grid three">
+            <article class="tool">
+              <h3>800+ Library tools</h3>
+              <p class="body">
+                Search the largest indicator library in trading with write-ups, formulas, published Pine Script&reg;
+                source, and one-click links onto Vela.
+              </p>
+              <p class="ask"><q>Which Library indicators measure volatility? Add the top one to my chart.</q></p>
+            </article>
+            <article class="tool">
+              <h3>Your Trade Journal</h3>
+              <p class="body">
+                Review performance, P&amp;L calendars and breakdowns by weekday, symbol or tag, and log or tag trades
+                in plain language.
+              </p>
+              <p class="ask"><q>Where did I lose money last month? Tag my worst trade &ldquo;chased&rdquo;.</q></p>
+            </article>
+            <article class="tool">
+              <h3>Prop-firm simulations</h3>
+              <p class="body">
+                Simulate challenges against exact firm rulesets from your stats or real trades: pass odds, expected cost
+                and optimal risk sizing.
+              </p>
+              <p class="ask"><q>With a 45% win rate at 2R, which $50K challenge am I most likely to pass?</q></p>
+            </article>
+            <article class="tool">
+              <h3>Edge Stats</h3>
+              <p class="body">
+                Session statistics such as gap fills, opening-range breakouts and weekday effects, each with its sample
+                size and 95% confidence interval.
+              </p>
+              <p class="ask"><q>How often does Bitcoin close green on a Monday?</q></p>
+            </article>
+            <article class="tool">
+              <h3>Watchlists &amp; layouts</h3>
+              <p class="body">
+                Build watchlists, add or remove symbols, and pull up saved Vela workspaces by name from any connected AI.
+              </p>
+              <p class="ask"><q>Make a watchlist called Majors with BTC, ETH and SOL.</q></p>
+            </article>
+            <article class="tool">
+              <h3>Vela Desktop + terminal</h3>
+              <p class="body">
+                Keep Vela Desktop beside Claude Code or Codex on macOS, Windows or Linux. Every chart command lands on
+                the Vela window you used last.
+              </p>
+              <p class="ask"><q>Read my open Vela chart and draw today&rsquo;s key liquidity levels.</q></p>
+            </article>
           </div>
-          <div>
-            <h3>Run this server locally</h3>
-            <p style="margin-top: 0.5rem">
-              The npm package runs the same tools over stdio. Locally it can also read your own brokerage accounts,
-              read-only, with keys that stay on your computer
-              (<a href="https://github.com/LuxAlgo/luxalgo-mcp-server/blob/main/docs/self-hosting.md#local-stdio">setup</a>).
-            </p>
-            <div class="client">
-              <span class="client-label">Run with npx</span>
-              <div class="copy-row">
-                <code id="copy-npx">npx -y @luxalgo/mcp</code>
-                <button class="copy-btn" type="button" data-copy-target="copy-npx" aria-label="Copy the npx command">Copy</button>
+        </div>
+      </section>
+
+      <section id="developers" aria-labelledby="dev-title">
+        <div class="wrap">
+          <h2 id="dev-title">Also free in ChatGPT &amp; open source</h2>
+          <p class="section-intro">
+            In clients that support MCP Apps (such as ChatGPT), asking for a crypto chart opens a live interactive chart
+            powered by the open-source core of Vela by LuxAlgo &mdash; with zero account setup.
+          </p>
+
+          <figure class="demo" id="demo" aria-labelledby="demo-caption">
+            <figcaption class="demo-bar">
+              <span class="demo-tag">Live demo</span>
+              <span id="demo-caption">
+                Interactive replica of the in-chat crypto chart: live Hyperliquid candles drawn by Vela&rsquo;s
+                open-source core.
+              </span>
+            </figcaption>
+            <div class="thread">
+              <p class="msg pending" id="m1">
+                <span class="msg-text"><span class="ghost">Open a BTC 4h chart with RSI and a level at 80,000</span><span class="typed" aria-hidden="true"></span></span>
+              </p>
+              <p class="tool-status pending" id="s1"><span class="dot" aria-hidden="true"></span><span class="txt">Opening the Vela chart</span></p>
+
+              <div class="chart-card" id="card">
+                <div class="chart-head">
+                  <span class="chart-title" id="chart-title">BTC on Hyperliquid &middot; 4 hour candles</span>
+                  <span class="chart-live" id="chart-live">Live</span>
+                  <button class="chip ask" id="ask" type="button" hidden>Ask about this</button>
+                  <a class="chip" id="open" href="https://vela.luxalgo.com/chart?symbol=hyperliquid%3ABTC&amp;tf=4h">Open in Vela</a>
+                  <button class="chip" id="full" type="button" hidden>Full screen</button>
+                </div>
+                <div class="chart-body">
+                  <div class="chart-mount" id="mount" role="group" aria-label="Live Vela chart"></div>
+                  <div class="chart-cover" id="cover"><p id="cover-text">Loading the live chart</p></div>
+                </div>
+              </div>
+
+              <p class="msg pending" id="m2">
+                <span class="msg-text"><span class="ghost">Switch it to ETH 1h and add a demand zone</span><span class="typed" aria-hidden="true"></span></span>
+              </p>
+              <p class="tool-status pending" id="s2"><span class="dot" aria-hidden="true"></span><span class="txt">Changing the chart</span></p>
+              <p class="msg pending" id="m3" hidden><span class="msg-text" id="m3-text"></span></p>
+
+              <div class="demo-foot">
+                <button class="btn btn-secondary btn-sm" id="next" type="button" hidden>Send the second request</button>
+                <button class="btn btn-secondary btn-sm" id="replay" type="button" hidden>Replay the demo</button>
+                <span class="note-inline" id="foot-note"></span>
+              </div>
+            </div>
+          </figure>
+
+          <div class="dev" style="margin-top: 2.25rem">
+            <div>
+              <h3>Build with Vela&rsquo;s open-source core</h3>
+              <p style="margin-top: 0.5rem">
+                The charting library behind Vela is open source under Apache-2.0, with WebGL2 rendering and keyless
+                exchange feeds. Pair it with <code>library_get_source_code</code> and PineTS to run indicators in your
+                own app.
+              </p>
+              <ul class="links">
+                <li><a href="https://velacharts.dev">velacharts.dev</a></li>
+                <li><a href="https://github.com/LuxAlgo/Vela">Vela on GitHub</a></li>
+                <li><a href="https://www.npmjs.com/package/@luxalgo/vela">@luxalgo/vela on npm</a></li>
+                <li><a href="https://quant.run">quant.run API</a></li>
+              </ul>
+            </div>
+            <div>
+              <h3>Run this MCP server locally</h3>
+              <p style="margin-top: 0.5rem">
+                Run over stdio for local workflows and read-only broker account access with keys that never leave your
+                machine (<a href="https://github.com/LuxAlgo/luxalgo-mcp-server/blob/main/docs/self-hosting.md#local-stdio">setup</a>).
+              </p>
+              <div class="client">
+                <span class="client-label">Run with npx</span>
+                <div class="copy-row">
+                  <code id="copy-npx">npx -y @luxalgo/mcp</code>
+                  <button class="copy-btn" type="button" data-copy-target="copy-npx" aria-label="Copy the npx command">Copy</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1351,9 +1657,8 @@
       let clickedTime = null;
       let failed = false;
 
-      // Start fetching the chart right away: it is the hero.
-      const libs = Promise.all([import(`${VELA}/workspace/+esm`), import(`${VELA}/providers/hyperliquid/+esm`)]);
-
+      // Lazy-load the interactive chart only once the visitor scrolls to the optional ChatGPT demo.
+      let mounted = null;
       const chart = () => ws.chart;
 
       function setHeader() {
@@ -1461,7 +1766,10 @@
       }
 
       async function mount() {
-        const [{ VelaWorkspace }, { HyperliquidProvider }] = await libs;
+        const [{ VelaWorkspace }, { HyperliquidProvider }] = await Promise.all([
+          import(`${VELA}/workspace/+esm`),
+          import(`${VELA}/providers/hyperliquid/+esm`),
+        ]);
         ws = new VelaWorkspace($("mount"), {
           layout: false,
           symbol: "hyperliquid:BTC",
@@ -1486,6 +1794,14 @@
         });
       }
 
+      function ensureMounted() {
+        mounted ??= mount().then(
+          () => true,
+          () => false,
+        );
+        return mounted;
+      }
+
       function when(ms) {
         const d = new Date(ms);
         const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1493,11 +1809,6 @@
         const mm = String(d.getUTCMinutes()).padStart(2, "0");
         return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${hh}:${mm} UTC`;
       }
-
-      const mounted = mount().then(
-        () => true,
-        () => false,
-      );
 
       async function secondRequest() {
         $("next").hidden = true;
@@ -1519,11 +1830,12 @@
       }
 
       async function firstRequest() {
+        const ready = ensureMounted();
         await type($("m1"));
         await sleep(reduce ? 0 : 300);
         show($("s1"));
         status($("s1"), "Opening the Vela chart", "busy");
-        if (!(await mounted)) return fail();
+        if (!(await ready)) return fail();
         await sleep(reduce ? 0 : 400);
         status($("s1"), "Vela chart ready", "done");
         card.classList.add("ready");
