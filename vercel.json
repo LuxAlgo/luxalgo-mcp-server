@@ -1,5 +1,15 @@
 {
   "rewrites": [{ "source": "/(.+)", "destination": "/api/server" }],
+  "headers": [
+    {
+      "source": "/llms.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=300" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    }
+  ],
   "functions": {
     "api/server.ts": {
       "maxDuration": 300
