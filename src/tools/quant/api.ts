@@ -48,6 +48,20 @@ export type PineLint = {
   script: PineScriptInfo;
 };
 
+export type AgentQuantUsageSnapshot = {
+  plan: "free" | "essential" | "premium" | "ultimate" | "ultra";
+  unlimited: boolean;
+  mode: "plan_usage" | "credits";
+  sessionUsedPct: number | null;
+  sessionResetsAt: string | null;
+  weeklyUsedPct: number | null;
+  weeklyResetsAt: string | null;
+  extraUsageBalanceUSD: number | null;
+  remainingCredits: number | null;
+  usageUrl: string;
+  upgradeUrl: string;
+};
+
 export type PineGeneration = {
   id: string;
   /** completed: Quant finished; incomplete: a limit cut it short (see stopReason); failed: no model could be reached, nothing was used. */
@@ -75,6 +89,8 @@ export type PineGeneration = {
   durationMs: number;
   /** The member's script it was kept as, and whether that script is new; null when nothing was saved (no script, or one that does not pass yet). */
   savedScript: { id: string; created: boolean } | null;
+  /** Remaining Quant usage snapshot after the call, when returned by the app. */
+  usage?: AgentQuantUsageSnapshot | null;
 };
 
 export const generatePineScript = (body: { prompt: string; code?: string; scriptId?: string; timeoutSeconds: number }) =>
@@ -82,6 +98,59 @@ export const generatePineScript = (body: { prompt: string; code?: string; script
 
 export const lintPineScript = (code: string) =>
   appSend<PineLint>("POST", "/api/agents/quant/pine/lint", { body: { code } });
+
+// ── single-run server-side backtests ────────────────────────────────────────
+
+export type SingleBacktestRequest = {
+  code?: string;
+  scriptId?: string;
+  symbol: string;
+  timeframe: number;
+  from?: string;
+  to?: string;
+  session?: "regular" | "extended";
+  outOfSamplePct?: number;
+  initialCapital?: number;
+  orderSize?: { method: "percent_equity" | "quantity" | "base_currency"; value: number };
+  commission?: { method: "percent" | "usd_per_contract" | "usd"; value: number };
+  slippageTicks?: number;
+  side?: "all" | "long" | "short";
+  pyramiding?: number;
+};
+
+export type SingleBacktestStats = LoopBacktestStats & {
+  closedTrades: number;
+  openTrades: number;
+  riskHalted: boolean;
+};
+
+export type SingleBacktestWindow = {
+  metrics: Record<string, number | null>;
+  backtest: SingleBacktestStats;
+};
+
+export type SingleBacktestResult = {
+  id: string;
+  scriptId: string | null;
+  market: {
+    symbol: string;
+    resolvedTicker: string;
+    source: string;
+    timeframe: number;
+    session: "regular" | "extended";
+    historyLimited: boolean;
+    maxHistoricalBars: number;
+  };
+  inSample: SingleBacktestWindow;
+  outOfSample: SingleBacktestWindow | null;
+  integrityWarnings: string[];
+  chartUrl: string;
+  durationMs: number;
+  usage?: AgentQuantUsageSnapshot | null;
+};
+
+export const runBacktest = (body: SingleBacktestRequest) =>
+  appSend<SingleBacktestResult>("POST", "/api/agents/quant/backtests", { body });
 
 // ── the member's scripts ────────────────────────────────────────────────────
 
@@ -155,6 +224,8 @@ export type LoopPlanProposal = {
   assessment: { chancePct: number; rationale: string };
   /** run: the member's plan can start it; upgrade: it needs Ultimate or Ultra; resume: their plan is paused. */
   access: "run" | "upgrade" | "resume";
+  /** Remaining Quant usage snapshot after the planning call, when returned by the app. */
+  usage?: AgentQuantUsageSnapshot | null;
 };
 
 export type LoopStatus = "running" | "paused_budget" | "succeeded" | "timed_out" | "stuck" | "cancelled" | "failed";

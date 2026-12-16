@@ -8,11 +8,21 @@
 */
 import { CHART_ORIGIN } from "../_shared/vela.js";
 import { marketChartUrl, marketWords as memberMarketWords, parseMarketInput, type MemberMarket } from "../_shared/markets.js";
+import { quantToolsListedHere } from "../quant/index.js";
+import { velaChartListedHere } from "../vela/index.js";
 import { HIP3_FORM, parseMarket, velaSymbolUrl, velaTimeframe, type Market, type Timeframe } from "./market.js";
 import { hyperliquidListing } from "./hyperliquid-listing.js";
 
-/** A market the chart can open, or why not in words, with the Vela link for it when there is one. */
-export type ChartMarket = { market: Market } | { error: string; chart_url?: string; hip3_symbols?: string[] };
+/** A market the chart can open, or why not in words, with the Vela link and suggested tools when available. */
+export type ChartMarket =
+  | { market: Market }
+  | {
+      error: string;
+      chart_url?: string;
+      hip3_symbols?: string[];
+      vela_available?: boolean;
+      suggested_tools?: string[];
+    };
 
 /** What this chart is, in one sentence every refusal shares. */
 const WHAT_IT_SHOWS = "This chat chart shows crypto markets from exchanges (Hyperliquid, Binance).";
@@ -23,10 +33,28 @@ function typedVelaUrl(typed: string, tf: Timeframe): string {
   return url.includes("?") ? `${url}&tf=${encodeURIComponent(velaTimeframe(tf))}` : url;
 }
 
+/** Actionable pivots for stocks, futures, forex and commodities based on the tools active on this surface. */
+function velaPivotHints(): { words: string; tools: string[] } {
+  const tools: string[] = [];
+  const sentences: string[] = [];
+  if (velaChartListedHere()) {
+    tools.push("vela_set_chart");
+    sentences.push("If the user has Vela open, you can also switch their Vela chart directly with vela_set_chart.");
+  }
+  if (quantToolsListedHere()) {
+    tools.push("quant_backtest_script");
+    sentences.push("To backtest a Pine Script® strategy on this market server-side, call quant_backtest_script.");
+  }
+  return { words: sentences.length ? ` ${sentences.join(" ")}` : "", tools };
+}
+
 function elsewhere(subject: string, url: string, extra = ""): ChartMarket {
+  const pivot = velaPivotHints();
   return {
-    error: `${WHAT_IT_SHOWS} ${subject} is not one of them, so the chart did not open.${extra} Stocks, futures and forex are on Vela; give the user this link to open it there: ${url}`,
+    error: `${WHAT_IT_SHOWS} ${subject} is not one of them, so the chart did not open.${extra} Stocks, futures and forex are on Vela; give the user this link to open it there: ${url}${pivot.words}`,
     chart_url: url,
+    vela_available: true,
+    ...(pivot.tools.length ? { suggested_tools: pivot.tools } : {}),
   };
 }
 
@@ -71,12 +99,15 @@ export async function chartMarket(typed: string, tf: Timeframe, { hip3 }: { hip3
   const typedTicker = typed.trim().replace(/^hyperliquid:/i, "");
   const url = typedVelaUrl(typedTicker, tf);
   if (!hip3Names.length) return elsewhere(`"${typedTicker}"`, url);
+  const pivot = velaPivotHints();
   return {
     error:
       `${WHAT_IT_SHOWS} Hyperliquid lists no "${typedTicker}" on its main dex, so the chart did not open. ` +
       `It trades on Hyperliquid as a HIP-3 perpetual: ${hip3Names.join(", ")} (${HIP3_FORM}); to chart one here, call chart_open with that symbol. ` +
-      `Stocks, futures and forex are on Vela: ${url}`,
+      `Stocks, futures and forex are on Vela: ${url}${pivot.words}`,
     chart_url: url,
     hip3_symbols: hip3Names,
+    vela_available: true,
+    ...(pivot.tools.length ? { suggested_tools: pivot.tools } : {}),
   };
 }
