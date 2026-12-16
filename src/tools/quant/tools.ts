@@ -49,9 +49,11 @@ import {
   lintPineScript,
   listBacktestLoops,
   planBacktestLoop,
+  runBacktest,
   searchUserScripts,
   startBacktestLoop,
   stopBacktestLoop,
+  type AgentQuantUsageSnapshot,
   type LoopCriterion,
   type LoopInfo,
   type LoopPlan,
@@ -61,6 +63,8 @@ import {
   type LoopStrategyWindow,
   type LoopSummary,
   type PineDiagnostic,
+  type SingleBacktestResult,
+  type SingleBacktestWindow,
   type UserScriptSummary,
 } from "./api.js";
 
@@ -71,6 +75,8 @@ const SPENDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: fa
 const START = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 const STOP = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
+const USAGE_URL = "https://app.luxalgo.com/account/usage";
+const UPGRADE_URL = "https://app.luxalgo.com/account/plan";
 const USAGE = "It uses the member's Quant usage on their LuxAlgo plan, metered by the LuxAlgo app.";
 const NOT_OPEN = "Quant from an AI assistant is not open on this LuxAlgo account yet (the LuxAlgo app answered 404).";
 const LOOP_IS =
@@ -87,17 +93,17 @@ const CODE_CHARS = 200_000;
 
 /**
  * How long one generation or planning call may take, in seconds. The hosted
- * entries answer within their function's time limit (60 s), so the default
- * stays under it; a self-hosted server without that limit can give Quant more
- * with LUXALGO_QUANT_SECONDS (15 to 240).
+ * entries run with a 300 s function limit (`vercel.json`), so 180 s leaves
+ * plenty of headroom for complex strategies, loop plans and optional chart
+ * adds; LUXALGO_QUANT_SECONDS (15 to 240) overrides it.
  */
 function timeBudgetSeconds(): number {
   const asked = Number(process.env.LUXALGO_QUANT_SECONDS);
-  return Number.isFinite(asked) && asked > 0 ? Math.min(240, Math.max(15, Math.round(asked))) : 45;
+  return Number.isFinite(asked) && asked > 0 ? Math.min(240, Math.max(15, Math.round(asked))) : 180;
 }
 
-/** A hosted call answers inside its function's 60 s limit; what is left of it after Quant wrote the script is the chart's. */
-const HOSTED_ANSWER_MS = 56_000;
+/** A hosted call answers inside its function's 300 s limit; what is left of it after Quant wrote the script is the chart's. */
+const HOSTED_ANSWER_MS = 290_000;
 /** The longest the chart is waited for: what its own tools take at most (a tab that starts listening, then the add). */
 const CHART_WAIT_MS = 45_000;
 /** With less than this left, the add is not started: it would be cut off before it could answer. */
@@ -403,11 +409,146 @@ function strategyWords(strategy: LoopStrategy): string {
   );
 }
 
+const USAGE_LIMIT_WIRE = /^USAGE_LIMIT_REACHED:(session|weekly):(.+)$/;
+
+/** Compact snake_case usage summary attached to metered tool outputs when the app returns one. */
+function usageOut(usage: AgentQuantUsageSnapshot | null | undefined) {
+  if (!usage) return undefined;
+  return {
+    plan: usage.plan,
+    unlimited: usage.unlimited,
+    mode: usage.mode,
+    ...(usage.sessionUsedPct !== null ? { session_used_pct: usage.sessionUsedPct } : {}),
+    ...(usage.sessionResetsAt !== null ? { session_resets_at: usage.sessionResetsAt } : {}),
+    ...(usage.weeklyUsedPct !== null ? { weekly_used_pct: usage.weeklyUsedPct } : {}),
+    ...(usage.weeklyResetsAt !== null ? { weekly_resets_at: usage.weeklyResetsAt } : {}),
+    ...(usage.extraUsageBalanceUSD !== null ? { extra_usage_balance_usd: usage.extraUsageBalanceUSD } : {}),
+    ...(usage.remainingCredits !== null ? { remaining_credits: usage.remainingCredits } : {}),
+    usage_url: usage.usageUrl,
+    upgrade_url: usage.upgradeUrl,
+  };
+}
+
+/** Parses either integer minutes (1..43200) or common strings ("1m", "15m", "1h", "4h", "1d", "D", "1w", "W") into minutes. */
+function parseTimeframeMinutes(raw: string | number): number | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= 1 && raw <= 43_200 ? raw : null;
+  }
+  const text = raw.trim();
+  if (/^\d+$/.test(text)) {
+    const minutes = Number(text);
+    return minutes >= 1 && minutes <= 43_200 ? minutes : null;
+  }
+  const match = /^(\d*)([mhdwMHDW])$/.exec(text);
+  if (!match) return null;
+  const amount = match[1] === "" ? 1 : Number(match[1]);
+  if (!Number.isInteger(amount) || amount < 1) return null;
+  const unit = match[2]!.toLowerCase();
+  const minutes = unit === "m" ? amount : unit === "h" ? amount * 60 : unit === "d" ? amount * 1440 : amount * 10080;
+  return minutes >= 1 && minutes <= 43_200 ? minutes : null;
+}
+
+function singleBacktestWindowOut(window: SingleBacktestWindow) {
+  return {
+    metrics: window.metrics,
+    backtest: {
+      from: window.backtest.from,
+      to: window.backtest.to,
+      bars: window.backtest.bars,
+      initial_capital: window.backtest.initialCapital,
+      net_profit: window.backtest.netProfit,
+      gross_profit: window.backtest.grossProfit,
+      gross_loss: window.backtest.grossLoss,
+      open_profit: window.backtest.openProfit,
+      cagr_pct: window.backtest.cagrPct,
+      max_drawdown: window.backtest.maxDrawdown,
+      max_drawdown_pct: window.backtest.maxDrawdownPct,
+      max_runup: window.backtest.maxRunup,
+      max_runup_pct: window.backtest.maxRunupPct,
+      sharpe_ratio: window.backtest.sharpeRatio,
+      sortino_ratio: window.backtest.sortinoRatio,
+      buy_and_hold_pnl: window.backtest.buyAndHoldPnl,
+      buy_and_hold_pct: window.backtest.buyAndHoldPct,
+      strategy_outperformance: window.backtest.strategyOutperformance,
+      closed_trades: window.backtest.closedTrades,
+      open_trades: window.backtest.openTrades,
+      risk_halted: window.backtest.riskHalted,
+    },
+  };
+}
+
+function singleBacktestWindowWords(window: SingleBacktestWindow): string {
+  const b = window.backtest;
+  const money = (amount: number) => `${amount < 0 ? "-" : ""}$${num(Math.abs(amount), 0)}`;
+  const pf = window.metrics.profit_factor;
+  const winRate = window.metrics.win_rate_pct;
+  const parts = [
+    `net profit ${money(b.netProfit)}`,
+    ...(pf !== null && pf !== undefined ? [`profit factor ${num(pf)}`] : []),
+    plural(b.closedTrades, "trade"),
+    ...(winRate !== null && winRate !== undefined ? [`win rate ${num(winRate, 1)}%`] : []),
+    `max drawdown ${num(b.maxDrawdownPct, 1)}%`,
+    `Sharpe ${num(b.sharpeRatio)}`,
+    `buy & hold ${num(b.buyAndHoldPct, 1)}%`,
+    `(${b.bars} bars, ${b.from.slice(0, 10)} to ${b.to.slice(0, 10)})`,
+  ];
+  return parts.join(", ");
+}
+
+function singleBacktestWords(result: SingleBacktestResult): string {
+  const m = result.market;
+  const held = result.outOfSample ? `\nHeld out: ${singleBacktestWindowWords(result.outOfSample)}.` : "";
+  const historyNote = m.historyLimited
+    ? `\nHistory was capped at ${m.maxHistoricalBars.toLocaleString("en-US")} bars on the member's plan (upgrade at ${UPGRADE_URL} for deeper history).`
+    : "";
+  const warnings =
+    result.integrityWarnings.length > 0 ? `\nIntegrity warnings: ${result.integrityWarnings.join(" ")}` : "";
+  return (
+    `Backtest on ${m.resolvedTicker} (${m.source}, ${timeframeWords(m.timeframe)} bars, ${m.session} hours).\n` +
+    `In sample: ${singleBacktestWindowWords(result.inSample)}.${held}${historyNote}${warnings}\n` +
+    `${HISTORY_ONLY} Open in Vela: ${result.chartUrl}`
+  );
+}
+
 /** The app's refusals in words; sign-in and plan answers always go up to the auth wrapper. */
 function failure(error: unknown, what: string): CallToolResult {
   if (error instanceof AppAuthError || error instanceof AppPermissionError) throw error;
-  if (error instanceof AppApiError && error.status === 404 && /^Not available$/i.test(error.message)) {
-    return textError(`${what}: ${NOT_OPEN}`);
+  if (error instanceof AppApiError) {
+    if (error.status === 404 && /^Not available$/i.test(error.message)) {
+      return textError(`${what}: ${NOT_OPEN}`);
+    }
+    const wire = USAGE_LIMIT_WIRE.exec(error.message.trim());
+    if (wire) {
+      const windowName = wire[1] === "session" ? "session" : "weekly";
+      const resetsAt = wire[2]!;
+      return {
+        ...ok(
+          `${what}: You've reached your Quant ${windowName} usage limit (resets ${resetsAt}). Add extra usage or turn on auto-reload at ${USAGE_URL}, or upgrade your plan at ${UPGRADE_URL}.`,
+          { error_code: "usage_limit_reached", window: wire[1], resets_at: resetsAt, usage_url: USAGE_URL, upgrade_url: UPGRADE_URL },
+        ),
+        isError: true,
+      };
+    }
+    if (error.status === 402 || /out of Quant usage|not enough credits/i.test(error.message)) {
+      const hasLink = /https?:\/\//.test(error.message);
+      const message = hasLink
+        ? error.message
+        : `You're out of Quant usage. Add extra usage at ${USAGE_URL} or upgrade your plan at ${UPGRADE_URL}.`;
+      return {
+        ...ok(`${what}: ${message}`, { error_code: "insufficient_usage", usage_url: USAGE_URL, upgrade_url: UPGRADE_URL }),
+        isError: true,
+      };
+    }
+    if (error.status === 429 && /usage limit|weekly limit|session limit/i.test(error.message)) {
+      const hasLink = /https?:\/\//.test(error.message);
+      const message = hasLink
+        ? error.message
+        : `${error.message} Add extra usage at ${USAGE_URL} or upgrade your plan at ${UPGRADE_URL}.`;
+      return {
+        ...ok(`${what}: ${message}`, { error_code: "usage_limit_reached", usage_url: USAGE_URL, upgrade_url: UPGRADE_URL }),
+        isError: true,
+      };
+    }
   }
   return textError(`${what}: ${errorMessage(error)}`);
 }
@@ -426,7 +567,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     "quant_generate_pine_script",
     {
       title: "Write Pine Script® with Quant",
-      description: `Has Quant, our coding agent, write a Pine Script® v6 indicator or strategy from a prompt, or change one in place: the script passed as \`code\`, or one of the member's saved scripts by its \`script_id\` (the result then has a unified diff). Quant works in the background with the Pine Script® reference, checks every attempt with LuxAlgo's linter and fixes what fails, until the script passes or its time runs out. Returns the script, whether it passes the linter and what is still flagged. A script that passes is saved to the member's LuxAlgo account as one of their Quant scripts, where they find it in Vela: a new script, or with \`script_id\` a new version of that script; the result says which, with its script_id. One that does not pass yet is saved nowhere: call again with it as \`code\` (and the same \`script_id\`, if any) and what is left to fix as the prompt.${onChartWords} ${USAGE} To only check a script the member already has, use quant_validate_pine_script, which uses no usage. It writes code; it never runs or backtests it, and it is not trading advice.`,
+      description: `Has Quant, our coding agent, write a Pine Script® v6 indicator or strategy from a prompt, or change one in place: the script passed as \`code\`, or one of the member's saved scripts by its \`script_id\` (the result then has a unified diff). Quant works in the background with the Pine Script® reference, checks every attempt with LuxAlgo's linter and fixes what fails, until the script passes or its time runs out. Returns the script, whether it passes the linter and what is still flagged. A script that passes is saved to the member's LuxAlgo account as one of their Quant scripts, where they find it in Vela: a new script, or with \`script_id\` a new version of that script; the result says which, with its script_id. One that does not pass yet is saved nowhere: call again with it as \`code\` (and the same \`script_id\`, if any) and what is left to fix as the prompt.${onChartWords} ${USAGE} To only check a script the member already has, use quant_validate_pine_script, which uses no usage. To backtest a strategy on historical data, call quant_backtest_script. It writes code; it never runs or backtests it, and it is not trading advice.`,
       inputSchema: z.object({
         prompt: z
           .string()
@@ -481,6 +622,8 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           : generation.lint.valid === true && saved && generation.code !== null
             ? await putOnChart(saved.id, startedAt)
             : { status: "not_added", words: "It was not put on the member's Vela chart: only a script that passes and is saved goes there." };
+        const usage = usageOut(generation.usage);
+        const exhausted = generation.stopReason === "insufficient_balance" || generation.stopReason === "spend_limit_reached";
         const structured = {
           id: generation.id,
           status: generation.status,
@@ -498,6 +641,8 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           script_id: saved?.id ?? null,
           ...(saved ? { saved_as: saved.created ? "new_script" : "new_version" } : {}),
           ...(onChart ? { on_chart: onChart.status, ...(onChart.name ? { on_chart_as: onChart.name } : {}) } : {}),
+          ...(exhausted ? { usage_url: USAGE_URL, upgrade_url: UPGRADE_URL } : {}),
+          ...(usage ? { usage } : {}),
         };
         if (generation.status === "failed" || generation.code === null) {
           const why =
@@ -505,8 +650,8 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
               ? "Quant could not be reached, and nothing was used. Try again in a moment."
               : generation.stopReason === "refusal"
                 ? `Quant declined this request.${generation.comment ? ` ${generation.comment}` : ""}`
-                : generation.stopReason === "insufficient_balance" || generation.stopReason === "spend_limit_reached"
-                  ? "The member's Quant usage ran out before a script was written."
+                : exhausted
+                  ? `The member's Quant usage ran out before a script was written. Add extra usage at ${USAGE_URL} or upgrade at ${UPGRADE_URL}.`
                   : "Quant ran out of time before a script was written. Try again with a narrower request.";
           return { ...ok(`No script was written: ${why}`, structured), isError: true };
         }
@@ -551,6 +696,135 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         return ok(text, { valid: lint.valid, errors: lint.errors, warnings: lint.warnings, script: lint.script });
       } catch (error) {
         return failure(error, "The script was not checked");
+      }
+    },
+  );
+
+  registerProtectedTool(
+    server,
+    runtime,
+    "quant_backtest_script",
+    {
+      title: "Backtest a Pine Script® strategy",
+      description: `Runs a single server-side Pine Script® strategy backtest on LuxAlgo's market data across crypto, US stocks, CME futures, forex and commodities (e.g. BTCUSDT, NQ1!, ES1!, GC1!, AAPL, SPY, EURUSD, XAUUSD), inside an isolated sandbox, and returns derived statistics only: net profit, profit factor, trade count, win rate, max drawdown, Sharpe, Sortino, CAGR, buy & hold, optional held-out (out-of-sample) split, integrity warnings and a Vela link. Pass either \`code\` (e.g. a local .pine file) or \`script_id\` (one of the member's saved scripts). Never returns raw OHLCV bars or individual trades. Use this to test and iterate quickly on a strategy before launching a multi-hour autonomous search with quant_plan_backtest_loop. ${USAGE} ${HISTORY_ONLY}`,
+      inputSchema: z.object({
+        code: z
+          .string()
+          .min(1)
+          .max(CODE_CHARS)
+          .optional()
+          .describe("Complete Pine Script® strategy source (declared with strategy(...)). Pass either code or script_id."),
+        script_id: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Id of one of the member's saved Pine Script® strategies, from quant_search_user_scripts. Pass either code or script_id."),
+        symbol: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .describe('Market symbol Vela serves, e.g. "BTCUSDT", "NQ1!", "ES1!", "AAPL", "EURUSD", "XAUUSD", "cme:NQ1!", "edgx:AAPL".'),
+        timeframe: z
+          .union([z.number().int().min(1).max(43_200), z.string().trim().min(1).max(16)])
+          .describe('Bar size: a string like "1m", "5m", "15m", "1h", "4h", "1d", "1w" or integer minutes (e.g. 60, 240, 1440).'),
+        from: z
+          .string()
+          .trim()
+          .min(4)
+          .max(64)
+          .optional()
+          .describe('Start date or ISO timestamp (UTC), e.g. "2025-01-01". Defaults to 12 months before `to`.'),
+        to: z
+          .string()
+          .trim()
+          .min(4)
+          .max(64)
+          .optional()
+          .describe('End date or ISO timestamp (UTC), e.g. "2026-01-01". Defaults to today.'),
+        session: z
+          .enum(["regular", "extended"])
+          .optional()
+          .describe("Trading session for equities/futures (defaults to regular for stocks, extended for futures)."),
+        out_of_sample_pct: z
+          .number()
+          .min(0)
+          .max(50)
+          .optional()
+          .describe("Percent of the range (0 to 50) held out at the end as an out-of-sample test. Default 0 (single window)."),
+        initial_capital: z.number().positive().max(1_000_000_000).optional().describe("Override starting capital in USD."),
+        order_size: z
+          .object({
+            method: z.enum(["percent_equity", "quantity", "base_currency"]),
+            value: z.number().positive().max(1_000_000_000),
+          })
+          .optional()
+          .describe("Override order sizing."),
+        commission: z
+          .object({
+            method: z.enum(["percent", "usd_per_contract", "usd"]),
+            value: z.number().min(0).max(100_000),
+          })
+          .optional()
+          .describe("Override commission."),
+        slippage_ticks: z.number().int().min(0).max(1_000).optional().describe("Override slippage in ticks."),
+        side: z.enum(["all", "long", "short"]).optional().describe("Restrict entries to long, short, or all."),
+        pyramiding: z.number().int().min(0).max(100).optional().describe("Override max pyramiding entries."),
+      }),
+      annotations: SPENDS,
+    },
+    async (input) => {
+      if ((input.code !== undefined) === (input.script_id !== undefined)) {
+        return textError("The backtest did not run: Pass exactly one of `code` or `script_id`.");
+      }
+      const timeframeMinutes = parseTimeframeMinutes(input.timeframe);
+      if (timeframeMinutes === null) {
+        return textError(
+          `The backtest did not run: Unrecognized timeframe "${String(input.timeframe)}". Use e.g. "15m", "1h", "4h", "1d" or integer minutes (1 to 43200).`,
+        );
+      }
+      try {
+        const result = await runBacktest({
+          ...(input.code !== undefined ? { code: input.code } : {}),
+          ...(input.script_id !== undefined ? { scriptId: input.script_id } : {}),
+          symbol: input.symbol,
+          timeframe: timeframeMinutes,
+          ...(input.from !== undefined ? { from: input.from } : {}),
+          ...(input.to !== undefined ? { to: input.to } : {}),
+          ...(input.session !== undefined ? { session: input.session } : {}),
+          ...(input.out_of_sample_pct !== undefined ? { outOfSamplePct: input.out_of_sample_pct } : {}),
+          ...(input.initial_capital !== undefined ? { initialCapital: input.initial_capital } : {}),
+          ...(input.order_size !== undefined ? { orderSize: input.order_size } : {}),
+          ...(input.commission !== undefined ? { commission: input.commission } : {}),
+          ...(input.slippage_ticks !== undefined ? { slippageTicks: input.slippage_ticks } : {}),
+          ...(input.side !== undefined ? { side: input.side } : {}),
+          ...(input.pyramiding !== undefined ? { pyramiding: input.pyramiding } : {}),
+        });
+        const usage = usageOut(result.usage);
+        return ok(singleBacktestWords(result), {
+          id: result.id,
+          ...(result.scriptId ? { script_id: result.scriptId } : {}),
+          market: {
+            symbol: result.market.symbol,
+            resolved_ticker: result.market.resolvedTicker,
+            source: result.market.source,
+            timeframe: result.market.timeframe,
+            session: result.market.session,
+            history_limited: result.market.historyLimited,
+            max_historical_bars: result.market.maxHistoricalBars,
+          },
+          in_sample: singleBacktestWindowOut(result.inSample),
+          out_of_sample: result.outOfSample ? singleBacktestWindowOut(result.outOfSample) : null,
+          integrity_warnings: result.integrityWarnings,
+          chart_url: result.chartUrl,
+          duration_ms: result.durationMs,
+          ...(result.market.historyLimited ? { upgrade_url: UPGRADE_URL } : {}),
+          ...(usage ? { usage } : {}),
+        });
+      } catch (error) {
+        return failure(error, "The backtest did not run");
       }
     },
   );
@@ -639,15 +913,18 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           proposed.access === "run"
             ? "It has not started. Show the member this plan and, on their yes, call quant_start_backtest_loop with the plan_id."
             : proposed.access === "upgrade"
-              ? "It has not started, and the member's plan cannot start it: backtest loops run on the Ultimate and Ultra plans (https://app.luxalgo.com/account/plan)."
-              : "It has not started, and it cannot until the member's paused plan resumes (https://app.luxalgo.com/account/plan).";
+              ? `It has not started, and the member's plan cannot start it: backtest loops run on the Ultimate and Ultra plans (${UPGRADE_URL}).`
+              : `It has not started, and it cannot until the member's paused plan resumes (${UPGRADE_URL}).`;
+        const usage = usageOut(proposed.usage);
         const text = `Planned, not started: ${planWords(proposed.plan)} Quant's estimate that it finds one: ${num(proposed.assessment.chancePct, 0)}% (${proposed.assessment.rationale}) ${access}`;
         return ok(text, {
           plan_id: proposed.planId,
           access: proposed.access,
           can_start: proposed.access === "run",
+          ...(proposed.access !== "run" ? { upgrade_url: UPGRADE_URL } : {}),
           plan: proposed.plan,
           assessment: { chance_pct: proposed.assessment.chancePct, rationale: proposed.assessment.rationale },
+          ...(usage ? { usage } : {}),
         });
       } catch (error) {
         return failure(error, "Nothing was planned");

@@ -42,7 +42,7 @@ const READ = ["quant_list_backtest_loops", {}];
 const GENERATE = ["quant_generate_pine_script", { prompt: "smoke test: must never reach Quant" }];
 const START = ["quant_start_backtest_loop", { plan_id: "plan_smoke" }];
 /** The tools that spend the member's Quant usage. */
-const SPENDING = ["quant_generate_pine_script", "quant_plan_backtest_loop", "quant_start_backtest_loop"];
+const SPENDING = ["quant_generate_pine_script", "quant_backtest_script", "quant_plan_backtest_loop", "quant_start_backtest_loop"];
 
 export async function run({ client, check, httpUrl }) {
   await underTest(client, check, httpUrl);
@@ -299,8 +299,8 @@ async function signedIn(check) {
       written.text.slice(0, 120),
     );
     check(
-      "a generation is given a time budget that fits the hosted entry's 60 second limit",
-      Number.isInteger(sent.timeoutSeconds) && sent.timeoutSeconds >= 15 && sent.timeoutSeconds < 60 && sent.code === undefined,
+      "a generation is given a time budget that fits the hosted entry's 300 second limit",
+      Number.isInteger(sent.timeoutSeconds) && sent.timeoutSeconds >= 15 && sent.timeoutSeconds <= 240 && sent.code === undefined,
       `timeoutSeconds ${sent.timeoutSeconds}`,
     );
 
@@ -356,11 +356,44 @@ async function signedIn(check) {
 
     state.outOfUsage = true;
     const spent = await call("quant_generate_pine_script", { prompt: "anything" });
+    state.outOfUsage = "wire";
+    const wireSpent = await call("quant_generate_pine_script", { prompt: "anything" });
     state.outOfUsage = false;
     check(
-      "out of Quant usage, the app's refusal comes back in its own words and nothing is generated",
-      spent.isError && /^No script was written: You've reached your weekly limit/.test(spent.text),
-      spent.text,
+      "out of Quant usage, the refusal comes back in plain words with extra-usage and upgrade links (even for a raw USAGE_LIMIT_REACHED wire error)",
+      spent.isError &&
+        /^No script was written: You've reached your weekly limit/.test(spent.text) &&
+        spent.text.includes("https://app.luxalgo.com/account/usage") &&
+        spent.text.includes("https://app.luxalgo.com/account/plan") &&
+        spent.data.usage_url === "https://app.luxalgo.com/account/usage" &&
+        wireSpent.isError &&
+        !wireSpent.text.includes("USAGE_LIMIT_REACHED:") &&
+        wireSpent.text.includes("session usage limit") &&
+        wireSpent.data.upgrade_url === "https://app.luxalgo.com/account/plan",
+      `${spent.text.slice(0, 120)} | ${wireSpent.text.slice(0, 120)}`,
+    );
+
+    // Single-run server-side backtest tool: friendly timeframe, derived metrics only, no raw bars/trades.
+    const bt = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "1h", out_of_sample_pct: 25 });
+    const btSent = state.calls.findLast((c) => c.path.endsWith("/backtests"))?.body ?? {};
+    const btBadInput = await call("quant_backtest_script", { symbol: "NQ1!", timeframe: "1h" });
+    const btBadTf = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "nonsense" });
+    check(
+      "quant_backtest_script sends integer minutes for friendly timeframes, returns derived in-sample and held-out metrics with a Vela link, and rejects missing source or bad timeframe locally",
+      !bt.isError &&
+        btSent.timeframe === 60 &&
+        btSent.outOfSamplePct === 25 &&
+        bt.data.market?.resolved_ticker === "NQ1!" &&
+        bt.data.in_sample?.backtest?.net_profit === 14200 &&
+        bt.data.out_of_sample?.backtest?.net_profit === 4100 &&
+        bt.data.chart_url === "https://vela.luxalgo.com/chart?symbol=cme%3ANQ1!&tf=60" &&
+        /Backtest on NQ1!/.test(bt.text) &&
+        /Held out:/.test(bt.text) &&
+        btBadInput.isError &&
+        /Pass exactly one of/.test(btBadInput.text) &&
+        btBadTf.isError &&
+        /Unrecognized timeframe/.test(btBadTf.text),
+      `${bt.text.slice(0, 140)} | ${btBadInput.text}`,
     );
 
     // On the chart: only where the chart tools are on, only when asked, and by the saved script's id.
@@ -660,6 +693,7 @@ async function signedIn(check) {
 /** The routes the app lets these tools reach with the member's token. */
 const ALLOWED = [
   ["POST", /^\/api\/agents\/quant\/generations$/],
+  ["POST", /^\/api\/agents\/quant\/backtests$/],
   ["POST", /^\/api\/agents\/quant\/pine\/lint$/],
   ["GET", /^\/api\/agents\/quant\/scripts$/],
   ["GET", /^\/api\/agents\/quant\/scripts\/[^/]+$/],
@@ -808,6 +842,7 @@ async function startStandIn() {
       return send(200, { valid, errors: valid ? [] : [PINE_ERROR], warnings: [], script: valid ? SCRIPT_INFO : { ...SCRIPT_INFO, title: "Broken", overlay: false } });
     }
     if (path.endsWith("/generations")) {
+      if (state.outOfUsage === "wire") return send(429, { message: "USAGE_LIMIT_REACHED:session:2026-12-16T10:00:00.000Z" });
       if (state.outOfUsage) return send(429, { message: "You've reached your weekly limit. It resets on Monday." });
       state.generations += 1;
       // The member's own script ids, as the app checks them before anything is spent.
@@ -831,6 +866,53 @@ async function startStandIn() {
         script: SCRIPT_INFO,
         lint: { valid: true, errors: [], warnings: [] },
         savedScript: kept,
+      });
+    }
+    if (path.endsWith("/backtests")) {
+      if (state.outOfUsage) return send(402, { message: "Not enough credits" });
+      const mkWindow = (netProfit, from, to) => ({
+        metrics: { net_profit_ccy: netProfit, profit_factor: 1.75, closed_trades: 62, win_rate_pct: 53.2, max_drawdown_pct: 6.4 },
+        backtest: {
+          from,
+          to,
+          bars: 2400,
+          initialCapital: 100000,
+          netProfit,
+          grossProfit: netProfit * 2,
+          grossLoss: netProfit,
+          openProfit: 0,
+          cagrPct: 24.5,
+          maxDrawdown: 6400,
+          maxDrawdownPct: 6.4,
+          maxRunup: 18000,
+          maxRunupPct: 18,
+          sharpeRatio: 1.8,
+          sortinoRatio: 2.5,
+          buyAndHoldPnl: 8000,
+          buyAndHoldPct: 8,
+          strategyOutperformance: netProfit - 8000,
+          closedTrades: 62,
+          openTrades: 0,
+          riskHalted: false,
+        },
+      });
+      return send(200, {
+        id: "abkt_smoke_1",
+        scriptId: body.scriptId ?? null,
+        market: {
+          symbol: body.symbol,
+          resolvedTicker: body.symbol.replace(/^[^:]+:/, ""),
+          source: "cme",
+          timeframe: body.timeframe,
+          session: body.session ?? "extended",
+          historyLimited: false,
+          maxHistoricalBars: 30000,
+        },
+        inSample: mkWindow(14200, "2025-01-01T00:00:00.000Z", "2025-09-30T23:00:00.000Z"),
+        outOfSample: body.outOfSamplePct ? mkWindow(4100, "2025-10-01T00:00:00.000Z", "2025-12-31T23:00:00.000Z") : null,
+        integrityWarnings: [],
+        chartUrl: `https://vela.luxalgo.com/chart?symbol=${encodeURIComponent(`cme:${body.symbol.replace(/^[^:]+:/, "")}`)}&tf=${body.timeframe}`,
+        durationMs: 2800,
       });
     }
     if (path === "/api/agents/quant/scripts") {
