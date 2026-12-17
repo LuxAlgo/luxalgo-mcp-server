@@ -1,58 +1,253 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vela chart</title>
     <style>
-      :root {
-        --bg: #ffffff;
-        --fg: #131722;
-        --muted: #6a6d78;
-        --line: #e0e3eb;
-        --btn: #f0f3fa;
-        color-scheme: light;
+      /* The workspace styles its controls in its own cascade layer. */
+      @layer mcp { /*__WIDGET_CSS__*/ }
+      body {
+        display: flex;
+        flex-direction: column;
+        height: 520px;
+        position: relative;
       }
-      :root[data-theme="dark"] {
-        --bg: #0f1116;
-        --fg: #d1d4dc;
-        --muted: #8b8f9a;
-        --line: #2a2e39;
-        --btn: #1e222d;
-        color-scheme: dark;
-      }
-      * { box-sizing: border-box; }
-      html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.3 system-ui, sans-serif; }
-      body { display: flex; flex-direction: column; height: 520px; position: relative; }
       :root[data-display-mode="fullscreen"] body, :root[data-display-mode="pip"] body { height: 100vh; }
-      header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-      #title { font-weight: 600; }
-      #status { color: var(--muted); margin-inline-end: auto; }
-      #note { position: absolute; top: 46px; inset-inline-end: 10px; z-index: 5; max-width: min(70%, 520px); background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.25); }
-      #note small { display: block; color: var(--muted); margin-top: 2px; }
-      button { background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
-      button:disabled { opacity: 0.45; cursor: default; }
-      #ask { background: #2962ff; border-color: #2962ff; color: #fff; }
+      header, footer { display: flex; align-items: center; padding-inline: var(--pad); }
+      header {
+        gap: 12px;
+        padding-block: 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .identity { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+      .market { min-width: 0; }
+      .instrument, .source { display: flex; align-items: center; gap: 7px; }
+      #title, #venue { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #title { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+      #interval { font: 600 12px var(--mono); color: var(--muted); }
+      .source { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+      #status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+      #status::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--subtle);
+      }
+      #status[data-state="live"]::before { background: var(--pos); box-shadow: 0 0 0 3px var(--pos-soft); }
+      #status[data-state="pinned"]::before, #status[data-state="loading"]::before, #status[data-state="error"]::before { background: var(--warn); }
+      #readout {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        max-width: 67%;
+        min-width: 0;
+        border-radius: 5px;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        --tone: var(--muted);
+      }
+      #readout[data-direction="up"] { --tone: var(--pos); }
+      #readout[data-direction="down"] { --tone: var(--neg); }
+      .quote { min-width: 0; text-align: end; border-radius: 5px; }
+      .quote:hover, .quote:focus-visible { background: var(--flare-soft); }
+      .quote[aria-pressed="true"] #bar-time { color: var(--flare); }
+      #price { display: block; font-size: clamp(17px, 3.5vw, 22px); font-weight: 650; letter-spacing: -.045em; line-height: 1.18; overflow-wrap: anywhere; }
+      #delta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; font-size: 12px; font-weight: 600; color: var(--tone); }
+      #delta svg { width: 13px; height: 13px; }
+      [data-direction="down"] #delta svg { transform: scaleY(-1); }
+      [data-direction="flat"] #delta svg { display: none; }
+      #bar-time { white-space: nowrap; font: 11.5px var(--sans); color: var(--muted); }
+      .ohlc {
+        display: grid;
+        gap: 5px;
+        width: clamp(198px, 35vw, 256px);
+        min-width: max-content;
+        border-inline-start: 1px solid var(--border);
+        padding-inline-start: 18px;
+        font-size: 11.5px;
+      }
+      .row { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); }
+      .row span { white-space: nowrap; }
+      .row b { color: var(--fg); font-weight: 500; }
+      .wick { height: 2px; position: relative; background: var(--border-strong); border-radius: 2px; }
+      .body { position: absolute; top: -2px; height: 6px; background: var(--tone); border-radius: 2px; }
+      .close {
+        position: absolute;
+        top: 50%;
+        width: 9px;
+        height: 9px;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: var(--tone);
+        box-shadow: 0 0 0 2px var(--bg);
+      }
       #chart { flex: 1; min-height: 0; position: relative; }
-      /* "More markets on Vela" in the symbol search (main.ts): one quiet line, never a banner. */
+      #placeholder {
+        flex: 1;
+        display: grid;
+        justify-items: center;
+        align-content: center;
+        gap: 12px;
+        text-align: center;
+        padding: 16px;
+        color: var(--muted);
+        background: radial-gradient(ellipse 40% 60% at center, var(--flare-soft), transparent);
+        overflow-wrap: anywhere;
+      }
+      #placeholder svg { width: 40px; height: 40px; color: var(--subtle); }
+      #placeholder strong { color: var(--fg); font-size: 16px; }
+      #placeholder span { max-width: 360px; }
+      #note {
+        position: absolute;
+        inset-block-start: 84px;
+        inset-inline-end: var(--pad);
+        z-index: 5;
+        max-width: min(80%, 420px);
+        background: var(--surface-2);
+        color: var(--fg);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 12px;
+        box-shadow: 0 4px 16px rgba(0,0,0,.25);
+      }
+      #note small { display: block; color: var(--muted); margin-top: 2px; }
+      footer {
+        gap: 10px;
+        padding-block: 9px;
+        border-top: 1px solid var(--border);
+      }
+      .modes { display: inline-flex; gap: 4px; }
+      .mode, #clear {
+        display: grid;
+        width: 32px;
+        height: 32px;
+        place-items: center;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--muted);
+        background: var(--surface);
+      }
+      .mode svg, #clear svg { width: 16px; height: 16px; }
+      .mode:hover:enabled, #clear:hover { background: var(--surface-hover); color: var(--fg); }
+      .mode[aria-pressed="true"] { border-color: var(--flare-border); color: var(--flare); background: var(--flare-soft); }
+      .mode[aria-pressed="true"] .enter, .mode:not([aria-pressed="true"]) .exit { display: none; }
+      #hint { color: var(--muted); font-size: 11.5px; }
+      #selection { display: flex; align-items: center; min-width: 0; gap: 4px; }
+      #ask { color: var(--flare); font-weight: 600; font-size: 12px; padding: 4px 6px; border-radius: 5px; min-height: 32px; }
+      #ask:hover { background: var(--flare-soft); }
+      #clear { background: transparent; border-color: transparent; }
+      #open { margin-inline-start: auto; }
       .lux-more-footer, .lux-more-empty { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-      .lux-more-footer { flex: none; padding: 8px 16px 14px; border-top: 1px solid var(--line); }
-      .lux-more-footer[hidden] { display: none; }
+      .lux-more-footer { flex: none; padding: 8px 16px 14px; border-top: 1px solid var(--border); }
       .lux-more-empty { margin-top: 12px; }
-      .lux-more-open { font-size: 12px; padding: 3px 10px; }
+      .lux-more-open { font-size: 12px; padding: 5px 10px; color: var(--fg); border-radius: 6px; border: 1px solid var(--border-strong); }
+      .lux-more-open:hover { background: var(--surface-hover); }
+      @media (max-width: 560px) {
+        header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding-block: 10px; }
+        #readout { display: contents; }
+        .quote { max-width: 50vw; font-family: var(--mono); }
+        .ohlc {
+          grid-column: 1 / -1;
+          width: 100%;
+          min-width: 0;
+          padding: 0;
+          border: 0;
+          grid-template-columns: auto auto minmax(24px, 1fr) auto;
+          gap: 10px;
+          align-items: center;
+        }
+        .row { display: contents; }
+        .ohlc .values span:last-child { display: none; }
+        .ohlc .values span:first-child { grid-column: 1; grid-row: 1; padding-inline-end: 10px; border-inline-end: 1px solid var(--border-strong); }
+        .ohlc .ends span:first-child { grid-column: 2; grid-row: 1; }
+        .ohlc .ends span:last-child { grid-column: 4; grid-row: 1; }
+        .wick { grid-column: 3; grid-row: 1; }
+        #hint { display: none; }
+        footer { gap: 4px; }
+        #selection { margin-inline-start: 4px; }
+      }
+      @media (max-width: 400px) {
+        .identity { gap: 6px; }
+        .identity .vela-mark { display: none; }
+        .source { font-size: 11px; }
+        .ohlc { grid-template-columns: auto minmax(24px, 1fr) auto; font-size: 11px; }
+        .ohlc .values { display: none; }
+        .ohlc .ends span:first-child { grid-column: 1; }
+        .ohlc .ends span:last-child { grid-column: 3; }
+        .wick { grid-column: 2; }
+        footer:has(#selection:not([hidden])) .modes { display: none; }
+        #ask .extra { display: none; }
+      }
+      @media (max-width: 330px) {
+        #bar-time { font-size: 10px; }
+        #delta { font-size: 11px; }
+        #delta svg { display: none; }
+      }
+      @media (max-height: 365px) {
+        header, footer { padding-block: 5px; }
+        .ohlc, #hint { display: none; }
+      }
     </style>
   </head>
   <body>
-    <header>
-      <span id="title">Vela chart</span>
-      <span id="status">Connecting</span>
-      <button id="ask" hidden>Ask about this</button>
-      <button id="open">Open in Vela</button>
-      <button id="fullscreen">Full screen</button>
-      <button id="pip">Picture in picture</button>
+    <header class="hero">
+      <div class="identity">
+        <div class="market">
+          <div class="instrument"><span id="title">Vela chart</span><span id="interval"></span></div>
+          <div class="source"><span id="venue" hidden></span><span id="status" role="status" data-state="loading">Connecting</span></div>
+        </div>
+      </div>
+      <div id="readout" role="group" hidden>
+        <button type="button" class="quote" id="pin" aria-pressed="false" aria-keyshortcuts="ArrowLeft ArrowRight" title="Pin a candle or browse with the arrow keys">
+          <span id="price"></span>
+          <span id="delta">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 12l5-5 2 2 5-6m-5 0h5v5"/></svg>
+            <span id="change"></span>
+            <span id="bar-time"></span>
+          </span>
+        </button>
+        <div class="ohlc">
+          <div class="row values"><span>O <b id="o"></b></span><span>C <b id="c"></b></span></div>
+          <div class="wick" aria-hidden="true"><span class="body" id="bar-body"></span><span class="close" id="bar-close"></span></div>
+          <div class="row ends"><span>L <b id="l"></b></span><span>H <b id="h"></b></span></div>
+        </div>
+      </div>
     </header>
     <div id="note" role="status" hidden></div>
-    <div id="chart"></div>
+    <div id="placeholder" role="status">
+      <strong id="headline">Opening chart</strong>
+      <span id="detail"></span>
+    </div>
+    <div id="chart" hidden></div>
+    <footer>
+      <div class="modes">
+        <button type="button" class="mode" id="pip" aria-label="Picture in picture" title="Picture in picture">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <rect class="enter" x="1.5" y="3" width="17" height="14" rx="2"/><rect class="enter" x="9" y="9" width="7" height="5.5" rx=".8" fill="currentColor" stroke="none"/>
+            <path class="exit" d="M8 6H3V1m0 5 6-5m-4 9v8h13V8h-6"/>
+          </svg>
+        </button>
+        <button type="button" class="mode" id="fullscreen" aria-label="Full screen" title="Full screen">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <path class="enter" d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5"/><path class="exit" d="M7 2v5H2m16 0h-5V2M2 13h5v5m6 0v-5h5"/>
+          </svg>
+        </button>
+      </div>
+      <span id="hint" hidden>Select a candle to ask about it</span>
+      <div id="selection" hidden>
+        <button type="button" id="ask">Ask about <span class="extra">this </span>candle</button>
+        <button type="button" id="clear" aria-label="Clear selected candle" title="Clear selected candle">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M4 12l8-8"/></svg>
+        </button>
+      </div>
+      <button type="button" id="open" class="open-vela" disabled>
+        Open in Vela
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l8-8M4 4h8v8"/></svg>
+      </button>
+    </footer>
     <script type="module">
       /*__BUNDLE__*/
     </script>

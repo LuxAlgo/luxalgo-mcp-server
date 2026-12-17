@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const marker = "/*__BUNDLE__*/";
+const cssMarker = "/*__WIDGET_CSS__*/";
+const widgetCSS = await readFile(join(root, "view", "widget.css"), "utf8");
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 
 // The Vela version the chart view bundles: the server reads it (tools/chart/tools.ts, chartViewVelaVersion)
@@ -71,7 +73,10 @@ for (const view of VIEWS) {
     throw new Error(`${view.template} lost its bundle marker`);
   }
 
-  let html = template;
+  if (!template.includes(cssMarker)) {
+    throw new Error(`${view.template} lost its shared CSS marker`);
+  }
+  let html = template.replace(cssMarker, () => widgetCSS);
   if (view.injectVelaMeta) {
     html = html.replace("<head>", () => `<head>\n    <meta name="vela-version" content="${velaVersion}" />`);
   }
