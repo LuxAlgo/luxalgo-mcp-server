@@ -42,7 +42,24 @@ const READ = ["quant_list_backtest_loops", {}];
 const GENERATE = ["quant_generate_pine_script", { prompt: "smoke test: must never reach Quant" }];
 const START = ["quant_start_backtest_loop", { plan_id: "plan_smoke" }];
 /** The tools that spend the member's Quant usage. */
-const SPENDING = ["quant_generate_pine_script", "quant_backtest_script", "quant_plan_backtest_loop", "quant_start_backtest_loop"];
+const SPENDING = [
+  "quant_generate_pine_script",
+  "quant_validate_pine_script",
+  "quant_save_script",
+  "quant_backtest_script",
+  "quant_plan_backtest_loop",
+  "quant_start_backtest_loop",
+];
+/** Read-only Quant tools (modify no user account state). */
+const READ_ONLY = [
+  "quant_validate_pine_script",
+  "quant_search_user_scripts",
+  "get_user_script",
+  "quant_list_backtest_loops",
+  "quant_get_backtest_loop_info",
+  "quant_get_backtest_loop_strategy",
+  "quant_loop_sync",
+];
 
 export async function run({ client, check, httpUrl }) {
   await underTest(client, check, httpUrl);
@@ -53,27 +70,36 @@ export async function run({ client, check, httpUrl }) {
 
 // ── 2b. the hosted production deployment, where the tools are live ───────────
 
-/** Whether an address offers add_to_chart on quant_generate_pine_script, and whether it lists the chart tools. */
+/** Whether an address offers add_to_chart on generate/save/backtest, and whether it lists the chart tools. */
 async function offersAddToChart(target) {
   const tools = (await rpc(target, "tools/list", {}))?.tools ?? [];
   const generate = tools.find((t) => t.name === "quant_generate_pine_script");
+  const save = tools.find((t) => t.name === "quant_save_script");
+  const backtest = tools.find((t) => t.name === "quant_backtest_script");
   return {
     offered: "add_to_chart" in (generate?.inputSchema?.properties ?? {}),
+    saveOffered: "add_to_chart" in (save?.inputSchema?.properties ?? {}),
+    backtestOffered: "add_to_chart" in (backtest?.inputSchema?.properties ?? {}),
     said: /add_to_chart/.test(generate?.description ?? ""),
     openWorld: generate?.annotations?.openWorldHint === true,
     chartTools: tools.some((t) => t.name === "vela_add_indicator"),
   };
 }
 
-/** Which Quant tools each address lists for a deployment, and the Claude address's digest. */
+/** Which Quant tools and app resources each address lists for a deployment, and the Claude address's digest. */
 async function listedOn(hosted) {
   const entry = await startHttpEntry(hosted);
   try {
     const names = async (target) => ((await rpc(target, "tools/list", {}))?.tools ?? []).map((t) => t.name);
+    const resourceUris = async (target) => ((await rpc(target, "resources/list", {}))?.resources ?? []).map((r) => r.uri);
     const claude = await rpc({ url: entry.url, host: `claude.${new URL(entry.url).host}` }, "tools/list", {});
+    const claudeRes = await resourceUris({ url: entry.url, host: `claude.${new URL(entry.url).host}` });
     return {
       standard: (await names({ url: entry.url })).filter((n) => QUANT.includes(n)).length,
       openai: (await names({ url: `${entry.url}/openai` })).filter((n) => QUANT.includes(n)).length,
+      standardResources: await resourceUris({ url: entry.url }),
+      openaiResources: await resourceUris({ url: `${entry.url}/openai` }),
+      claudeResources: claudeRes,
       addToChart: { standard: await offersAddToChart({ url: entry.url }), openai: await offersAddToChart({ url: `${entry.url}/openai` }) },
       claude: (claude?.tools ?? []).filter((t) => QUANT.includes(t.name)).length,
       claudeDigest: createHash("sha256").update(JSON.stringify(claude?.tools ?? [])).digest("hex"),
@@ -86,21 +112,40 @@ async function listedOn(hosted) {
 async function hostedProduction(check) {
   const live = await listedOn({ vercelEnv: "production" });
   check(
-    "on the hosted production deployment the Quant tools are live on the standard and ChatGPT addresses with no switch set, and the Claude address stays the tool list under review",
-    live.standard === QUANT.length && live.openai === QUANT.length && live.claude === 0 && live.claudeDigest === CLAUDE_TOOLS_SHA256,
-    JSON.stringify({ ...live, claudeDigest: live.claudeDigest.slice(0, 12) }),
+    "on the hosted production deployment the Quant tools and inline widget resources are live on both the standard and ChatGPT addresses, and the Claude address stays the tool list under review",
+    live.standard === QUANT.length &&
+      live.openai === QUANT.length &&
+      live.standardResources.includes("ui://vela/backtest-card") &&
+      live.standardResources.includes("ui://vela/backtest-loop") &&
+      live.openaiResources.includes("ui://vela/backtest-card") &&
+      live.openaiResources.includes("ui://vela/backtest-loop") &&
+      live.claude === 0 &&
+      live.claudeResources.every((u) => !String(u).startsWith("ui://")) &&
+      live.claudeDigest === CLAUDE_TOOLS_SHA256,
+    JSON.stringify({ standard: live.standard, openai: live.openai, claude: live.claude, claudeDigest: live.claudeDigest.slice(0, 12) }),
   );
   const { standard: onStandard, openai: onChatGpt } = live.addToChart;
   check(
-    "in production, writing a script offers add_to_chart on the standard address, where the chart tools are, and the ChatGPT address keeps the tool as it was: no option, no mention, not open-world",
-    onStandard.chartTools && onStandard.offered && onStandard.said && onStandard.openWorld && !onChatGpt.chartTools && !onChatGpt.offered && !onChatGpt.said && !onChatGpt.openWorld,
+    "in production, generate, save and backtest offer add_to_chart on both the standard and ChatGPT addresses where the Hosted Vela chart tools are live",
+    onStandard.chartTools &&
+      onStandard.offered &&
+      onStandard.saveOffered &&
+      onStandard.backtestOffered &&
+      onStandard.said &&
+      onStandard.openWorld &&
+      onChatGpt.chartTools &&
+      onChatGpt.offered &&
+      onChatGpt.saveOffered &&
+      onChatGpt.backtestOffered &&
+      onChatGpt.said &&
+      onChatGpt.openWorld,
     JSON.stringify(live.addToChart),
   );
   const off = await listedOn({ vercelEnv: "production", quantSwitch: "off" });
   check(
     "LUXALGO_QUANT_TOOLS=off takes them off the hosted production deployment again",
     off.standard === 0 && off.openai === 0 && off.claude === 0 && off.claudeDigest === CLAUDE_TOOLS_SHA256,
-    JSON.stringify({ ...off, claudeDigest: off.claudeDigest.slice(0, 12) }),
+    JSON.stringify({ standard: off.standard, openai: off.openai, claude: off.claude, claudeDigest: off.claudeDigest.slice(0, 12) }),
   );
 }
 
@@ -178,16 +223,37 @@ async function addresses(check) {
         QUANT.filter((n) => n !== "quant_start_backtest_loop").every((n) => a(n).destructiveHint === false),
       JSON.stringify(a("quant_start_backtest_loop")),
     );
-    const reads = QUANT.filter((n) => !SPENDING.includes(n) && n !== "quant_stop_backtest_loop");
+    const mutating = QUANT.filter((n) => !READ_ONLY.includes(n));
     check(
-      "checking a script and reading scripts, loops and strategies change nothing: read-only",
-      reads.every((n) => a(n).readOnlyHint === true) && [...SPENDING, "quant_stop_backtest_loop"].every((n) => a(n).readOnlyHint === false),
-      reads.filter((n) => a(n).readOnlyHint !== true).join(", ") || `${reads.length} read-only`,
+      "checking a script, syncing a loop view and reading scripts, loops and strategies change nothing: read-only",
+      READ_ONLY.every((n) => a(n).readOnlyHint === true) && mutating.every((n) => a(n).readOnlyHint === false),
+      READ_ONLY.filter((n) => a(n).readOnlyHint !== true).join(", ") || `${READ_ONLY.length} read-only`,
     );
     check(
-      "every tool that spends the member's Quant usage says so, and checking a script says it uses none",
-      SPENDING.every((n) => /Quant usage/.test(tool(n).description)) && /uses no Quant usage/.test(tool("quant_validate_pine_script").description),
+      "every tool that spends the member's Quant usage (including lint and save) says so",
+      SPENDING.every((n) => /Quant usage/.test(tool(n).description)) &&
+        !/uses no Quant usage/.test(tool("quant_validate_pine_script").description),
       SPENDING.filter((n) => !/Quant usage/.test(tool(n).description)).join(", ") || "all",
+    );
+    check(
+      "widget-backed Quant tools carry their MCP App resource URIs and quant_loop_sync is app-only",
+      tool("quant_save_script")._meta?.ui?.resourceUri === "ui://vela/backtest-card" &&
+        tool("quant_save_script")._meta?.["openai/outputTemplate"] === "ui://vela/backtest-card" &&
+        tool("quant_backtest_script")._meta?.ui?.resourceUri === "ui://vela/backtest-card" &&
+        tool("quant_backtest_script")._meta?.["openai/outputTemplate"] === "ui://vela/backtest-card" &&
+        tool("quant_start_backtest_loop")._meta?.ui?.resourceUri === "ui://vela/backtest-loop" &&
+        tool("quant_start_backtest_loop")._meta?.["openai/outputTemplate"] === "ui://vela/backtest-loop" &&
+        tool("quant_get_backtest_loop_info")._meta?.ui?.resourceUri === "ui://vela/backtest-loop" &&
+        tool("quant_get_backtest_loop_info")._meta?.["openai/outputTemplate"] === "ui://vela/backtest-loop" &&
+        JSON.stringify(tool("quant_loop_sync")._meta?.ui?.visibility) === '["app"]' &&
+        tool("quant_loop_sync")._meta?.["openai/widgetAccessible"] === true &&
+        tool("quant_loop_sync")._meta?.["openai/visibility"] === "private",
+      JSON.stringify({
+        save: tool("quant_save_script")._meta?.ui,
+        bt: tool("quant_backtest_script")._meta?.ui,
+        loop: tool("quant_get_backtest_loop_info")._meta?.ui,
+        sync: tool("quant_loop_sync")._meta?.ui,
+      }),
     );
     check(
       "planning tells the model to show the plan and wait for the member's yes; starting says to call it only after that yes",
@@ -208,14 +274,16 @@ async function addresses(check) {
     );
     const required = (name) => (tool(name).inputSchema?.required ?? []).slice().sort().join();
     check(
-      "a loop starts from a plan id, and is stopped and followed by its loop id; a script is written from a prompt, optionally for a script or a saved script id",
+      "a loop starts from a plan id, and is stopped, followed and synced by its loop id; scripts validate/save by code and generate by prompt",
       required("quant_start_backtest_loop") === "plan_id" &&
         required("quant_stop_backtest_loop") === "loop_id" &&
         required("quant_get_backtest_loop_info") === "loop_id" &&
+        required("quant_loop_sync") === "loop_id" &&
         required("quant_get_backtest_loop_strategy") === "strategy_id" &&
         required("quant_generate_pine_script") === "prompt" &&
         ["code", "script_id"].every((p) => Object.keys(tool("quant_generate_pine_script").inputSchema?.properties ?? {}).includes(p)) &&
-        required("quant_validate_pine_script") === "code",
+        required("quant_validate_pine_script") === "code" &&
+        required("quant_save_script") === "code",
       QUANT.map((n) => `${n}(${required(n)})`).join(" "),
     );
     const copy = QUANT.map((n) => `${tool(n).title} ${tool(n).description}`).join(" ");
@@ -259,23 +327,49 @@ async function signedIn(check) {
   );
   const call = async (name, args = {}) => {
     const result = await member.callTool({ name, arguments: args });
-    return { isError: result.isError === true, text: result.content?.[0]?.text ?? "", data: result.structuredContent ?? {} };
+    return { isError: result.isError === true, text: result.content?.[0]?.text ?? "", data: result.structuredContent ?? {}, meta: result._meta ?? {} };
   };
   const { state } = app;
   try {
-    // Pine Script®: check, write, change.
+    // Pine Script®: check, save, write, change.
     const valid = await call("quant_validate_pine_script", { code: VALID_SCRIPT });
     const broken = await call("quant_validate_pine_script", { code: BROKEN_SCRIPT });
     check(
-      "checking a script answers whether it is valid, each error with its line, and what the script declares, and spends nothing",
+      "checking a script answers whether it is valid, each error with its line, what the script declares, and remaining usage when returned",
       !valid.isError &&
         /^Valid: no errors/.test(valid.text) &&
         valid.data.script?.title === "Smoke EMA" &&
+        valid.data.usage?.plan === "ultra" &&
         !broken.isError &&
         broken.data.valid === false &&
         /^Not valid: 1 error\.\n- line 3:6 PINE_ARGS: /.test(broken.text) &&
         state.generations === 0,
       `${valid.text.slice(0, 60)} | ${broken.text.slice(0, 80)}`,
+    );
+
+    const savedNew = await call("quant_save_script", { code: VALID_SCRIPT, name: "Smoke EMA", symbol: "AAPL", timeframe: "1h" });
+    const savedUpdated = await call("quant_save_script", { code: VALID_SCRIPT, script_id: "scr_user", name: "My EMA cross" });
+    const savedBroken = await call("quant_save_script", { code: BROKEN_SCRIPT });
+    const savedBadTf = await call("quant_save_script", { code: VALID_SCRIPT, timeframe: "bogus" });
+    check(
+      "quant_save_script lints and saves Pine Script® to Vela (new or updated in place), attaches the backtest-card widget, rejects invalid Pine without saving, and rejects bad timeframes locally",
+      !savedNew.isError &&
+        savedNew.data.saved === true &&
+        savedNew.data.created === true &&
+        savedNew.data.script_id === "scr_saved_1" &&
+        savedNew.data.chart_url === "https://vela.luxalgo.com/chart?symbol=AAPL&tf=60&userScriptId=scr_saved_1" &&
+        savedNew.meta?.ui?.resourceUri === "ui://vela/backtest-card" &&
+        !savedUpdated.isError &&
+        savedUpdated.data.saved === true &&
+        savedUpdated.data.created === false &&
+        savedUpdated.data.saved_as === "new_version" &&
+        !savedBroken.isError &&
+        savedBroken.data.saved === false &&
+        savedBroken.data.valid === false &&
+        savedBroken.data.errors?.length === 1 &&
+        savedBadTf.isError &&
+        /Unrecognized timeframe/.test(savedBadTf.text),
+      `${savedNew.text.slice(0, 100)} | ${savedBroken.text.slice(0, 80)}`,
     );
 
     const written = await call("quant_generate_pine_script", { prompt: "a 20 period EMA on the chart" });
@@ -291,12 +385,14 @@ async function signedIn(check) {
       written.text.slice(0, 120),
     );
     check(
-      "a script that passes is saved to the member's account as one of their Quant scripts, and the result gives its script id",
+      "a script that passes is saved to the member's account as one of their Quant scripts, and the result gives its script id and chart_url",
       /It is saved to the member's LuxAlgo account as one of their Quant scripts \(script id scr_new_1\)\./.test(written.text) &&
         written.data.saved === true &&
         written.data.script_id === "scr_new_1" &&
-        written.data.saved_as === "new_script",
-      written.text.slice(0, 120),
+        written.data.saved_as === "new_script" &&
+        written.data.chart_url === "https://vela.luxalgo.com/chart?userScriptId=scr_new_1" &&
+        written.text.includes("Open in Vela: https://vela.luxalgo.com/chart?userScriptId=scr_new_1"),
+      written.text.slice(0, 160),
     );
     check(
       "a generation is given a time budget that fits the hosted entry's 300 second limit",
@@ -373,20 +469,29 @@ async function signedIn(check) {
       `${spent.text.slice(0, 120)} | ${wireSpent.text.slice(0, 120)}`,
     );
 
-    // Single-run server-side backtest tool: friendly timeframe, derived metrics only, no raw bars/trades.
-    const bt = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "1h", out_of_sample_pct: 25 });
+    // Single-run server-side backtest tool: auto-saves code, friendly timeframe, derived metrics + equity_curve_pct, widget _meta.
+    const bt = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, name: "Smoke trend", symbol: "NQ1!", timeframe: "1h", out_of_sample_pct: 25 });
     const btSent = state.calls.findLast((c) => c.path.endsWith("/backtests"))?.body ?? {};
     const btBadInput = await call("quant_backtest_script", { symbol: "NQ1!", timeframe: "1h" });
     const btBadTf = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "nonsense" });
     check(
-      "quant_backtest_script sends integer minutes for friendly timeframes, returns derived in-sample and held-out metrics with a Vela link, and rejects missing source or bad timeframe locally",
+      "quant_backtest_script auto-saves code by default, sends integer minutes, returns derived IS/OOS metrics with equity_curve_pct and backtest-card widget _meta, and rejects missing source or bad timeframe locally",
       !bt.isError &&
         btSent.timeframe === 60 &&
         btSent.outOfSamplePct === 25 &&
+        btSent.save === true &&
+        btSent.name === "Smoke trend" &&
+        bt.data.script_id === "scr_bt_1" &&
+        bt.data.script_name === "Smoke trend" &&
+        bt.data.saved === true &&
         bt.data.market?.resolved_ticker === "NQ1!" &&
         bt.data.in_sample?.backtest?.net_profit === 14200 &&
+        Array.isArray(bt.data.in_sample?.equity_curve_pct) &&
+        bt.data.in_sample.equity_curve_pct[0] === 0 &&
         bt.data.out_of_sample?.backtest?.net_profit === 4100 &&
-        bt.data.chart_url === "https://vela.luxalgo.com/chart?symbol=cme%3ANQ1!&tf=60" &&
+        Array.isArray(bt.data.out_of_sample?.equity_curve_pct) &&
+        bt.data.chart_url === "https://vela.luxalgo.com/chart?symbol=cme%3ANQ1!&tf=60&userScriptId=scr_bt_1&backtest=1" &&
+        bt.meta?.ui?.resourceUri === "ui://vela/backtest-card" &&
         /Backtest on NQ1!/.test(bt.text) &&
         /Held out:/.test(bt.text) &&
         btBadInput.isError &&
@@ -414,10 +519,11 @@ async function signedIn(check) {
       }),
     );
     try {
-      const callChart = async (args) => {
-        const result = await withChart.callTool({ name: "quant_generate_pine_script", arguments: args });
+      const callWithChart = async (name, args) => {
+        const result = await withChart.callTool({ name, arguments: args });
         return { isError: result.isError === true, text: result.content?.[0]?.text ?? "", data: result.structuredContent ?? {} };
       };
+      const callChart = (args) => callWithChart("quant_generate_pine_script", args);
       const generate = (await withChart.listTools()).tools.find((t) => t.name === "quant_generate_pine_script");
       check(
         "with the chart tools on, writing a script offers add_to_chart, an optional yes or no that says it is false by default and means the chart the member has open, the one they used last",
@@ -441,6 +547,17 @@ async function signedIn(check) {
           shown.data.on_chart === "added" &&
           shown.data.on_chart_as === "Smoke EMA",
         shown.text.slice(0, 220),
+      );
+      const saveOnChart = await callWithChart("quant_save_script", { code: VALID_SCRIPT, add_to_chart: true });
+      const btOnChart = await callWithChart("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "1h", add_to_chart: true });
+      check(
+        "quant_save_script and quant_backtest_script also put saved scripts on the open Vela chart when add_to_chart is true",
+        !saveOnChart.isError &&
+          saveOnChart.data.on_chart === "added" &&
+          !btOnChart.isError &&
+          btOnChart.data.on_chart === "added" &&
+          chartCalls().length === 3,
+        `save=${saveOnChart.data.on_chart}, bt=${btOnChart.data.on_chart}, calls=${chartCalls().length}`,
       );
       const reversioned = await callChart({ prompt: "make it 50", script_id: "scr_user", add_to_chart: true });
       check(
@@ -501,7 +618,7 @@ async function signedIn(check) {
       `${script.text.slice(0, 60)} | ${missing.text}`,
     );
 
-    // Backtest loops: plan, start, read, stop.
+    // Backtest loops: plan, start, read, sync, stop.
     const planned = await call("quant_plan_backtest_loop", { prompt: "long only BTCUSDT 1h, profit factor at least 1.5, 30 minutes" });
     check(
       "a prompt becomes a plan with a plan id, described in words with Quant's estimate, and starts nothing",
@@ -526,12 +643,13 @@ async function signedIn(check) {
     const started = await call("quant_start_backtest_loop", { plan_id: planned.data.plan_id });
     const again = await call("quant_start_backtest_loop", { plan_id: planned.data.plan_id });
     check(
-      "with the member's yes, the plan id starts its loop once: starting it again answers the same loop",
+      "with the member's yes, the plan id starts its loop once and attaches the backtest-loop widget; starting it again answers the same loop",
       !started.isError &&
         /^Started: the backtest loop is running/.test(started.text) &&
         started.data.loop_id === "loop_1" &&
         started.data.running === true &&
         started.data.report_url === "https://vela.luxalgo.com/chart?chat=plan_1&loopReport=loop_1" &&
+        started.meta?.ui?.resourceUri === "ui://vela/backtest-loop" &&
         started.text.includes("Its Loop Report in Vela: https://vela.luxalgo.com/chart?chat=plan_1&loopReport=loop_1") &&
         // Starting hands back the loop's id, never a strategy.
         !/strateg(y|ies)"|"code"/.test(JSON.stringify(started.data)) &&
@@ -570,7 +688,7 @@ async function signedIn(check) {
     const latest = listed.data.loops?.[0]?.id;
     const info = await call("quant_get_backtest_loop_info", { loop_id: latest });
     check(
-      "a loop's info says where it stands and names what it found: its strategies by id, the one that meets every criterion first, without their code",
+      "a loop's info says where it stands, attaches the backtest-loop widget, and names what it found: its strategies by id, the one that meets every criterion first, without their code",
       !info.isError &&
         latest === "loop_1" &&
         info.data.loop?.status === "running" &&
@@ -579,9 +697,21 @@ async function signedIn(check) {
         info.data.loop?.report_url === "https://vela.luxalgo.com/chart?chat=plan_1&loopReport=loop_1" &&
         info.data.loop?.best_strategy_id === "loop_1.2" &&
         info.data.loop?.strategies?.map((s) => `${s.id}:${s.meets_every_criterion}`).join() === "loop_1.2:true,loop_1.1:false" &&
+        info.meta?.ui?.resourceUri === "ui://vela/backtest-loop" &&
         /^BTCUSDT 1 hour: running, 1 of 1 found in 2 attempts\. Its best strategy is loop_1\.2 \(attempt 2\), which meets every criterion; read it with quant_get_backtest_loop_strategy\. Its Loop Report in Vela: https:\/\/vela\.luxalgo\.com\/chart\?/.test(info.text) &&
         !/"code"/.test(JSON.stringify(info.data)),
       info.text.slice(0, 220),
+    );
+
+    const synced = await call("quant_loop_sync", { loop_id: latest });
+    check(
+      "quant_loop_sync polls the active loop's status and ranked strategies for the widget without returning a second widget resourceUri",
+      !synced.isError &&
+        synced.data.loop?.id === "loop_1" &&
+        synced.data.loop?.active === true &&
+        synced.data.loop?.strategies?.length === 2 &&
+        synced.meta?.ui?.resourceUri === undefined,
+      JSON.stringify({ id: synced.data.loop?.id, strategies: synced.data.loop?.strategies?.length }),
     );
 
     const best = await call("quant_get_backtest_loop_strategy", { strategy_id: info.data.loop?.best_strategy_id });
@@ -696,6 +826,7 @@ const ALLOWED = [
   ["POST", /^\/api\/agents\/quant\/backtests$/],
   ["POST", /^\/api\/agents\/quant\/pine\/lint$/],
   ["GET", /^\/api\/agents\/quant\/scripts$/],
+  ["POST", /^\/api\/agents\/quant\/scripts$/],
   ["GET", /^\/api\/agents\/quant\/scripts\/[^/]+$/],
   ["POST", /^\/api\/agents\/quant\/backtest-loops\/plans$/],
   ["POST", /^\/api\/agents\/quant\/backtest-loops$/],
@@ -703,7 +834,7 @@ const ALLOWED = [
   ["GET", /^\/api\/agents\/quant\/backtest-loops\/[^/]+$/],
   ["POST", /^\/api\/agents\/quant\/backtest-loops\/[^/]+\/stop$/],
   ["GET", /^\/api\/agents\/quant\/backtest-loops\/strategies\/[^/]+$/],
-  // add_to_chart: the chart tools' own add, for a script Quant wrote and the app saved.
+  // add_to_chart: the chart tools' own add, for a script Quant wrote or saved.
   ["POST", /^\/api\/agents\/chart$/],
 ];
 
@@ -779,9 +910,22 @@ const loopStrategies = (loop, reportUrl) => {
 
 const PINE_ERROR = { code: "PINE_ARGS", message: 'ta.ema is missing its "length" argument', line: 3, column: 6, end_line: 3, end_column: 19 };
 const SCRIPT_INFO = { type: "indicator", title: "Smoke EMA", short_title: null, pine_version: 6, overlay: true };
+const SAMPLE_USAGE = {
+  plan: "ultra",
+  unlimited: false,
+  mode: "plan_usage",
+  sessionUsedPct: 12,
+  sessionResetsAt: "2026-12-17T22:00:00.000Z",
+  weeklyUsedPct: 8,
+  weeklyResetsAt: "2026-12-21T00:00:00.000Z",
+  extraUsageBalanceUSD: 15,
+  remainingCredits: null,
+  usageUrl: "https://app.luxalgo.com/account/usage",
+  upgradeUrl: "https://app.luxalgo.com/account/plan",
+};
 
 async function startStandIn() {
-  const state = { calls: [], violations: [], started: [], generations: 0, plans: new Map(), loops: new Map(), outOfUsage: false, planAccess: "run", off: false };
+  const state = { calls: [], violations: [], started: [], generations: 0, saves: 0, backtests: 0, plans: new Map(), loops: new Map(), outOfUsage: false, planAccess: "run", off: false };
   const summary = (loop) => ({
     id: loop.id,
     status: loop.status,
@@ -839,7 +983,13 @@ async function startStandIn() {
 
     if (path.endsWith("/pine/lint")) {
       const valid = body.code === VALID_SCRIPT;
-      return send(200, { valid, errors: valid ? [] : [PINE_ERROR], warnings: [], script: valid ? SCRIPT_INFO : { ...SCRIPT_INFO, title: "Broken", overlay: false } });
+      return send(200, {
+        valid,
+        errors: valid ? [] : [PINE_ERROR],
+        warnings: [],
+        script: valid ? SCRIPT_INFO : { ...SCRIPT_INFO, title: "Broken", overlay: false },
+        usage: SAMPLE_USAGE,
+      });
     }
     if (path.endsWith("/generations")) {
       if (state.outOfUsage === "wire") return send(429, { message: "USAGE_LIMIT_REACHED:session:2026-12-16T10:00:00.000Z" });
@@ -866,11 +1016,15 @@ async function startStandIn() {
         script: SCRIPT_INFO,
         lint: { valid: true, errors: [], warnings: [] },
         savedScript: kept,
+        chartUrl: `https://vela.luxalgo.com/chart?userScriptId=${kept.id}`,
       });
     }
     if (path.endsWith("/backtests")) {
       if (state.outOfUsage) return send(402, { message: "Not enough credits" });
-      const mkWindow = (netProfit, from, to) => ({
+      state.backtests += 1;
+      const autoSaved = body.code && body.save !== false ? { id: `scr_bt_${state.backtests}`, created: true } : null;
+      const scriptId = body.scriptId ?? autoSaved?.id ?? null;
+      const mkWindow = (netProfit, from, to, curve) => ({
         metrics: { net_profit_ccy: netProfit, profit_factor: 1.75, closed_trades: 62, win_rate_pct: 53.2, max_drawdown_pct: 6.4 },
         backtest: {
           from,
@@ -895,10 +1049,18 @@ async function startStandIn() {
           openTrades: 0,
           riskHalted: false,
         },
+        equityCurvePct: curve,
       });
+      const qs = new URLSearchParams({ symbol: `cme:${body.symbol.replace(/^[^:]+:/, "")}`, tf: String(body.timeframe) });
+      if (scriptId) {
+        qs.set("userScriptId", scriptId);
+        qs.set("backtest", "1");
+      }
       return send(200, {
-        id: "abkt_smoke_1",
-        scriptId: body.scriptId ?? null,
+        id: `abkt_smoke_${state.backtests}`,
+        scriptId,
+        scriptName: body.name ?? "Smoke trend",
+        savedScript: autoSaved,
         market: {
           symbol: body.symbol,
           resolvedTicker: body.symbol.replace(/^[^:]+:/, ""),
@@ -908,11 +1070,45 @@ async function startStandIn() {
           historyLimited: false,
           maxHistoricalBars: 30000,
         },
-        inSample: mkWindow(14200, "2025-01-01T00:00:00.000Z", "2025-09-30T23:00:00.000Z"),
-        outOfSample: body.outOfSamplePct ? mkWindow(4100, "2025-10-01T00:00:00.000Z", "2025-12-31T23:00:00.000Z") : null,
+        inSample: mkWindow(14200, "2025-01-01T00:00:00.000Z", "2025-09-30T23:00:00.000Z", [0, 3.2, 6.8, 5.1, 10.4, 14.2]),
+        outOfSample: body.outOfSamplePct ? mkWindow(4100, "2025-10-01T00:00:00.000Z", "2025-12-31T23:00:00.000Z", [0, 1.5, 2.9, 4.1]) : null,
         integrityWarnings: [],
-        chartUrl: `https://vela.luxalgo.com/chart?symbol=${encodeURIComponent(`cme:${body.symbol.replace(/^[^:]+:/, "")}`)}&tf=${body.timeframe}`,
+        chartUrl: `https://vela.luxalgo.com/chart?${qs.toString().replace(/%21/g, "!")}`,
         durationMs: 2800,
+        usage: SAMPLE_USAGE,
+      });
+    }
+    if (path === "/api/agents/quant/scripts" && req.method === "POST") {
+      if (state.outOfUsage) return send(402, { message: "Not enough credits" });
+      const valid = body.code === VALID_SCRIPT;
+      if (!valid) {
+        return send(200, {
+          saved: false,
+          scriptId: null,
+          name: body.name ?? null,
+          type: null,
+          created: false,
+          lint: { valid: false, errors: [PINE_ERROR], warnings: [], script: { ...SCRIPT_INFO, title: "Broken", overlay: false } },
+          chartUrl: null,
+          usage: SAMPLE_USAGE,
+        });
+      }
+      state.saves += 1;
+      const created = !body.scriptId;
+      const scriptId = body.scriptId ?? `scr_saved_${state.saves}`;
+      const qs = new URLSearchParams();
+      if (body.symbol) qs.set("symbol", body.symbol);
+      if (body.timeframe !== undefined) qs.set("tf", String(body.timeframe));
+      qs.set("userScriptId", scriptId);
+      return send(200, {
+        saved: true,
+        scriptId,
+        name: body.name ?? SCRIPT_INFO.title,
+        type: SCRIPT_INFO.type,
+        created,
+        lint: { valid: true, errors: [], warnings: [], script: SCRIPT_INFO },
+        chartUrl: `https://vela.luxalgo.com/chart?${qs.toString()}`,
+        usage: SAMPLE_USAGE,
       });
     }
     if (path === "/api/agents/quant/scripts") {

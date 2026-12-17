@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["."]
+  "include": [".", "../backtest-card", "../backtest-loop"]
 }

@@ -232,8 +232,8 @@ async function addresses(check) {
   };
   const production = await listed({ VERCEL_ENV: "production", LUXALGO_CHART_CONTROL_TOOLS: undefined });
   check(
-    "in production with no switch set, the standard address lists all of them, the ChatGPT address none, and the Claude address stays as reviewed",
-    production.standard === VELA_CHART.length && production.chatgpt === 0 && production.claude === 0 && production.claudeDigest === CLAUDE_TOOLS_SHA256,
+    "in production with no switch set, both the standard and ChatGPT addresses list all of them, and the Claude address stays as reviewed",
+    production.standard === VELA_CHART.length && production.chatgpt === VELA_CHART.length && production.claude === 0 && production.claudeDigest === CLAUDE_TOOLS_SHA256,
     JSON.stringify({ ...production, claudeDigest: production.claudeDigest.slice(0, 12) }),
   );
   const off = await listed({ VERCEL_ENV: "production", LUXALGO_CHART_CONTROL_TOOLS: "off" });
@@ -557,7 +557,27 @@ async function signedIn(check) {
     state.mode = "off";
     const off = await call("vela_read_chart");
     check("while the app has chart control switched off (404), the tools say it is not available yet", off.isError && /not available yet/.test(off.text), off.text);
+
+    state.mode = "usage_limit";
+    const usageLimit = await call("vela_read_chart");
+    state.mode = "out_of_usage";
+    const outOfUsage = await call("vela_read_chart");
+    state.mode = "rate_limit";
+    const rateLimited = await call("vela_read_chart");
     state.mode = "ok";
+    check(
+      "Quant usage limits (429 USAGE_LIMIT_REACHED and 402) return direct usage and upgrade links, while plain 429 rate limits still ask to wait a minute",
+      usageLimit.isError &&
+        !usageLimit.text.includes("USAGE_LIMIT_REACHED:") &&
+        usageLimit.text.includes("https://app.luxalgo.com/account/usage") &&
+        usageLimit.data.usage_url === "https://app.luxalgo.com/account/usage" &&
+        outOfUsage.isError &&
+        outOfUsage.text.includes("https://app.luxalgo.com/account/plan") &&
+        outOfUsage.data.upgrade_url === "https://app.luxalgo.com/account/plan" &&
+        rateLimited.isError &&
+        /Too many chart changes asked for in the last minute/.test(rateLimited.text),
+      `${usageLimit.text.slice(0, 90)} | ${outOfUsage.text.slice(0, 90)}`,
+    );
 
     check(
       "every call carried the member's token and stayed on the app's allowlist for these tools",
@@ -709,6 +729,9 @@ async function startStandIn() {
     }
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, { message: "unauthorized" });
     if (state.mode === "off") return send(404, { message: "Not available" });
+    if (state.mode === "usage_limit") return send(429, { message: "USAGE_LIMIT_REACHED:session:2026-12-16T10:00:00.000Z" });
+    if (state.mode === "out_of_usage") return send(402, { message: "Not enough credits" });
+    if (state.mode === "rate_limit") return send(429, { message: "Too many requests" });
     const problem = bodyProblem(body);
     if (problem) {
       state.violations.push(`body: ${problem}`);

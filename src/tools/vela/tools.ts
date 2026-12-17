@@ -43,6 +43,7 @@ import { registerProtectedTool } from "../../auth/protected-tool.js";
 import type { AuthRuntime } from "../../auth/runtime.js";
 import { AppApiError, AppAuthError, AppPermissionError, appSend } from "../../platform/app-client.js";
 import { errorMessage, textError } from "../_shared/result.js";
+import { usageLimitError } from "../_shared/usage.js";
 import { CHART_ORIGIN } from "../_shared/vela.js";
 
 /** Vela's largest grid has 16 charts; the app takes slots 0 to 15. */
@@ -308,14 +309,18 @@ function answer(data: ChartAnswer, done: (data: Extract<ChartAnswer, { status: "
 /** Errors in words; sign-in and plan answers always go up to the auth wrapper (docs/auth.md §6). */
 function failure(error: unknown): CallToolResult {
   if (error instanceof AppAuthError || error instanceof AppPermissionError) throw error;
-  if (error instanceof AppApiError && error.status === 404) {
-    return textError("Reading and changing the member's open Vela chart is not available yet.");
+  if (error instanceof AppApiError) {
+    if (error.status === 404) {
+      return textError("Reading and changing the member's open Vela chart is not available yet.");
+    }
+    const usageErr = usageLimitError(error, "Could not reach the member's chart");
+    if (usageErr) return usageErr;
+    if (error.status === 429) {
+      return textError("Too many chart changes asked for in the last minute. Wait a minute and try again.");
+    }
+    // A state the chart cannot take (a seconds timeframe, an unknown layout): the app says which and why.
+    if (error.status === 400) return textError(`Nothing changed: ${error.message}`);
   }
-  if (error instanceof AppApiError && error.status === 429) {
-    return textError("Too many chart changes asked for in the last minute. Wait a minute and try again.");
-  }
-  // A state the chart cannot take (a seconds timeframe, an unknown layout): the app says which and why.
-  if (error instanceof AppApiError && error.status === 400) return textError(`Nothing changed: ${error.message}`);
   return textError(`Could not reach the member's chart: ${errorMessage(error)}.`);
 }
 
@@ -507,9 +512,12 @@ const withTeach = <T extends { explain?: string }>({ explain: said, ...rest }: T
   ...(said?.trim() ? { teach: said.trim() } : {}),
 });
 
-const VISIBLE_TAB = "The member's Vela tab must be open and visible; a first ask after a quiet spell can say no chart is open, and asking again a minute later works.";
+const VELA_USAGE = "Uses a small amount of the member's Quant usage on success.";
+const HOSTED_VELA =
+  "Acts on the member's real Hosted Vela chart (Web and Desktop at https://vela.luxalgo.com/chart) across all markets Vela serves (US stocks, CME futures, forex, commodities, 22 Index CFDs and crypto), not the in-chat crypto preview.";
+const VISIBLE_TAB = `The member's Vela tab (Web or Desktop) must be open and visible; a first ask after a quiet spell can say no chart is open, and asking again a minute later works. ${VELA_USAGE}`;
 /** For the tools that change the chart: a change is never lost to a tab that is not on screen. */
-const WAITS = "With the member's Vela tab on screen it happens in front of them within seconds. When it is not (they are in another tab), the change is queued and applied the moment they look at Vela again, within 10 minutes: the result then says queued, so tell them to open Vela.";
+const WAITS = `With the member's Vela tab (Web or Desktop) on screen it happens in front of them within seconds. When it is not (they are in another tab), the change is queued and applied the moment they look at Vela again, within 10 minutes: the result then says queued, so tell them to open Vela. ${VELA_USAGE}`;
 
 export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) {
   registerProtectedTool(
@@ -519,7 +527,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Read my open Vela chart",
       description:
-        `What the signed-in member has open right now in Vela, our next-generation charting platform, in their browser, in words: the layout, and for each chart its market, timeframe, chart type, indicators, the dates on screen and its clock. Each indicator comes with the id vela_remove_indicators takes, and one that is a saved script of the member's also with its script_id, which quant_generate_pine_script changes it by. Use it before changing or drawing on the member's chart, and when they ask what their chart is set to. It changes nothing and carries no prices or candles; for a picture of the chart use chart_peek, and to show a chart inside the chat use chart_open. ${VISIBLE_TAB}`,
+        `What the signed-in member has open right now in Vela, our next-generation charting platform, in words: the layout, and for each chart its market, timeframe, chart type, indicators, the dates on screen and its clock. ${HOSTED_VELA} Each indicator comes with the id vela_remove_indicators takes, and one that is a saved script of the member's also with its script_id, which quant_save_script or quant_generate_pine_script changes it by. Use it before changing or drawing on the member's chart, and when they ask what their chart is set to. It changes nothing and carries no prices or candles; for a picture of the chart use chart_peek, and to show an in-chat crypto preview instead use chart_open. ${VISIBLE_TAB}`,
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -533,7 +541,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Change my open Vela chart",
       description:
-        `Changes the chart the signed-in member has open right now in Vela, in their browser: the market (symbol), the timeframe, the chart type, the trading session, the price scale, the dates on screen, and the multi-chart layout. Send only what should change; everything else on the chart stays, and it never adds or removes an indicator or a drawing (vela_add_indicator and vela_remove_indicators do the first). Use it when the member asks to switch their own chart ("put ETH on my chart", "go to the 15 minute", "split it in four"), and before vela_mark_up_chart when the analysis they ask for is of another market or timeframe. The member sees the change happen and is told an assistant made it. Returns what the chart shows afterwards, in words, with no prices: check the market it names is the one asked for. A custom timeframe or a CME futures market the member's plan does not include changes nothing and says which plan limit it is. To show or change a chart inside the chat instead, use chart_open and chart_command. ${WAITS}`,
+        `Changes the chart the signed-in member has open right now in Vela: the market (symbol), the timeframe, the chart type, the trading session, the price scale, the dates on screen, and the multi-chart layout. ${HOSTED_VELA} Send only what should change; everything else on the chart stays, and it never adds or removes an indicator or a drawing (vela_add_indicator and vela_remove_indicators do the first). Use it when the member asks to switch their own chart ("put ETH on my chart", "put AAPL on my chart", "go to the 15 minute", "split it in four"), and before vela_mark_up_chart when the analysis they ask for is of another market or timeframe. The member sees the change happen and is told an assistant made it. Returns what the chart shows afterwards, in words, with no prices: check the market it names is the one asked for. A custom timeframe or a CME futures market the member's plan does not include changes nothing and says which plan limit it is. To show or change an in-chat crypto preview instead, use chart_open and chart_command. ${WAITS}`,
       inputSchema: z.object({
         layout: z
           .string()
@@ -568,7 +576,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Mark up my open Vela chart",
       description:
-        `Marks up the chart the signed-in member has open right now in Vela the way a professional discretionary trader would, from the chart's own candles: fair value gaps, buyside and sellside liquidity and equal highs and lows, market structure (BOS and MSS), order blocks and breakers, the dealing range with premium, discount and OTE, opening gaps, ICT killzones and macros, key levels (previous day and week high and low, midnight open, session highs and lows), support and resistance, trendlines, chart patterns, and a range with extensions. You name the concepts and Vela finds the exact prices and times itself, so never pass prices you made up; the member watches each one being drawn, as real, labelled drawings in Vela's house style. Use it whenever the member asks to mark up, annotate or analyse their chart, or to be shown where something is on it; it works on every market Vela charts (stocks, futures, forex, crypto), and a new markup of a concept replaces your earlier one. Give each concept an explain and the member is walked through the markup on their chart, your words in a bubble on each part: the way to teach a setup. Returns what was found, each with its time and state; with exact prices for a crypto chart fed by an exchange (Binance, Binance.US, Coinbase, Hyperliquid), and without prices for any other market, where the drawings still sit at their exact levels for the member to read. For drawings at prices you choose yourself (a scenario, a target, a plan) use vela_draw_on_chart. ${WAITS}`,
+        `Marks up the chart the signed-in member has open right now in Vela the way a professional discretionary trader would, from the chart's own candles: fair value gaps, buyside and sellside liquidity and equal highs and lows, market structure (BOS and MSS), order blocks and breakers, the dealing range with premium, discount and OTE, opening gaps, ICT killzones and macros, key levels (previous day and week high and low, midnight open, session highs and lows), support and resistance, trendlines, chart patterns, and a range with extensions. ${HOSTED_VELA} You name the concepts and Vela finds the exact prices and times itself, so never pass prices you made up; the member watches each one being drawn, as real, labelled drawings in Vela's house style. Use it whenever the member asks to mark up, annotate or analyse their chart, or to be shown where something is on it; it works on every market Vela charts (stocks, futures, forex, commodities, 22 Index CFDs and crypto), and a new markup of a concept replaces your earlier one. Give each concept an explain and the member is walked through the markup on their chart, your words in a bubble on each part: the way to teach a setup. Returns what was found, each with its time and state; with exact prices for a crypto chart fed by an exchange (Binance, Binance.US, Coinbase, Hyperliquid), and without prices for any other market, where the drawings still sit at their exact levels for the member to read. For drawings at prices you choose yourself (a scenario, a target, a plan) use vela_draw_on_chart. ${WAITS}`,
       inputSchema: z.object({
         slot,
         concepts: z.array(markupConcept).min(1).max(6).describe("What to mark up, up to six concepts in one go."),
@@ -597,7 +605,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Draw on my open Vela chart",
       description:
-        `Draws on the chart the signed-in member has open right now in Vela, at times and prices you give: horizontal levels, shaded zones, trendlines, projection paths with an arrowhead, channels, Fibonacci retracements, text notes, vertical time lines and long or short positions with a stop and a target. Use it to put a plan, a scenario or a target on the member's own chart; for levels and concepts the candles define (fair value gaps, liquidity, key levels and the like) use vela_mark_up_chart, which finds the exact prices itself. The drawings appear as real, labelled drawings in Vela's house style, the member watches them being drawn, and their own drawings are never touched. Give a drawing an explain and the member is walked through the drawings on their chart, your words in a bubble on each. Times are on the chart's clock ("YYYY-MM-DD HH:MM", the clock vela_read_chart names), or ISO 8601 with an offset. It reads no prices: draw at prices the member gave or that a markup returned, never at guessed ones. Returns the group its drawings belong to, which vela_remove_drawings takes. ${WAITS}`,
+        `Draws on the chart the signed-in member has open right now in Vela, at times and prices you give: horizontal levels, shaded zones, trendlines, projection paths with an arrowhead, channels, Fibonacci retracements, text notes, vertical time lines and long or short positions with a stop and a target. ${HOSTED_VELA} Use it to put a plan, a scenario or a target on the member's own chart; for levels and concepts the candles define (fair value gaps, liquidity, key levels and the like) use vela_mark_up_chart, which finds the exact prices itself. The drawings appear as real, labelled drawings in Vela's house style, the member watches them being drawn, and their own drawings are never touched. Give a drawing an explain and the member is walked through the drawings on their chart, your words in a bubble on each. Times are on the chart's clock ("YYYY-MM-DD HH:MM", the clock vela_read_chart names), or ISO 8601 with an offset. It reads no prices: draw at prices the member gave or that a markup returned, never at guessed ones. Returns the group its drawings belong to, which vela_remove_drawings takes. ${WAITS}`,
       inputSchema: z.object({
         slot,
         title: z.string().max(60).optional().describe('What this set of drawings is, e.g. "Bullish scenario to 2,920".'),
@@ -620,7 +628,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Remove drawings from my open Vela chart",
       description:
-        `Removes drawings an assistant or Quant, our coding agent, made on the chart the signed-in member has open right now in Vela: the groups named (a group vela_mark_up_chart or vela_draw_on_chart returned), or all of them. It never touches the member's own drawings. Use it to clear an analysis before drawing a new one, or when the member asks to clean up what was drawn for them. ${WAITS}`,
+        `Removes drawings an assistant or Quant, our coding agent, made on the chart the signed-in member has open right now in Vela: the groups named (a group vela_mark_up_chart or vela_draw_on_chart returned), or all of them. ${HOSTED_VELA} It never touches the member's own drawings. Use it to clear an analysis before drawing a new one, or when the member asks to clean up what was drawn for them. ${WAITS}`,
       inputSchema: z.object({
         slot,
         groups: z.array(z.string().max(40)).max(20).optional().describe("Groups to remove, as vela_mark_up_chart or vela_draw_on_chart returned them."),
@@ -644,7 +652,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Add an indicator to my open Vela chart",
       description:
-        `Adds an indicator that already exists to the chart the signed-in member has open right now in Vela: one from the LuxAlgo Library, the largest indicator library in trading, by its slug (library_search and library_get_indicator return it), or one of the member's own saved scripts, by its id (quant_search_user_scripts returns it). Give exactly one of the two. Use it when the member asks to put an indicator on their own chart ("add Smart Money Concepts to my chart", "put my saved RSI script on it"): find the slug or the id first, never guess one. It does not take Pine Script® and does not write an indicator: for a new one, the member asks Quant, our coding agent, in Vela. The member sees it appear and is told an assistant added it. Returns the id it has on the chart, which vela_remove_indicators takes, and what the chart shows afterwards; it never returns source code. Nothing is added, and the result says why, when the Library indicator is a paid one the member's plan does not include, when the chart is at their plan's tools per chart, when it is already on the chart, or when the script does not run. ${WAITS}`,
+        `Adds an indicator that already exists to the chart the signed-in member has open right now in Vela: one from the LuxAlgo Library, the largest indicator library in trading, by its slug (library_search and library_get_indicator return it), or one of the member's own saved scripts, by its id (quant_search_user_scripts or quant_save_script returns it). ${HOSTED_VELA} Give exactly one of the two. Use it when the member asks to put an indicator on their own chart ("add Smart Money Concepts to my chart", "put my saved RSI script on it"): find the slug or the id first, never guess one. It does not take Pine Script® and does not write an indicator: to save a new Pine Script® v6 indicator or strategy first, use quant_save_script or ask Quant, our coding agent, via quant_generate_pine_script. The member sees it appear and is told an assistant added it. Returns the id it has on the chart, which vela_remove_indicators takes, and what the chart shows afterwards; it never returns source code. Nothing is added, and the result says why, when the Library indicator is a paid one the member's plan does not include, when the chart is at their plan's tools per chart, when it is already on the chart, or when the script does not run. ${WAITS}`,
       inputSchema: z.object({
         slot,
         library_slug: z
@@ -688,7 +696,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Remove indicators from my open Vela chart",
       description:
-        `Takes indicators off the chart the signed-in member has open right now in Vela, by id: the id vela_read_chart gives each indicator on that chart, or the id vela_add_indicator returned. Read the chart first when you do not have the id; never make one up. Use it when the member asks to take an indicator off or to clean up their chart, and to make room when their plan's tools per chart is reached. It removes indicators the member added themselves too, so remove only what they asked for; it never touches drawings (vela_remove_drawings does) and does not delete a saved script, which stays in the member's scripts. Returns what came off, by name, and what the chart shows afterwards; an id that names nothing on the chart any more is said so. ${WAITS}`,
+        `Takes indicators off the chart the signed-in member has open right now in Vela, by id: the id vela_read_chart gives each indicator on that chart, or the id vela_add_indicator returned. ${HOSTED_VELA} Read the chart first when you do not have the id; never make one up. Use it when the member asks to take an indicator off or to clean up their chart, and to make room when their plan's tools per chart is reached. It removes indicators the member added themselves too, so remove only what they asked for; it never touches drawings (vela_remove_drawings does) and does not delete a saved script, which stays in the member's scripts. Returns what came off, by name, and what the chart shows afterwards; an id that names nothing on the chart any more is said so. ${WAITS}`,
       inputSchema: z.object({
         slot,
         ids: z
@@ -719,7 +727,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Read an indicator's settings on my open Vela chart",
       description:
-        `The settings of one indicator on the chart the signed-in member has open right now in Vela, as its settings dialog shows them: each setting's name, its kind (a number, on/off, a choice, a colour, a source, a timeframe), the value it holds now and what it may hold (minimum, maximum, step, or the choices). Use it before vela_set_indicator_settings, to learn the names and what each accepts, and when the member asks how an indicator on their chart is set. Name the indicator by the id vela_read_chart gives it. It changes nothing and returns no prices, no candles and no source code. ${VISIBLE_TAB}`,
+        `The settings of one indicator on the chart the signed-in member has open right now in Vela, as its settings dialog shows them: each setting's name, its kind (a number, on/off, a choice, a colour, a source, a timeframe), the value it holds now and what it may hold (minimum, maximum, step, or the choices). ${HOSTED_VELA} Use it before vela_set_indicator_settings, to learn the names and what each accepts, and when the member asks how an indicator on their chart is set. Name the indicator by the id vela_read_chart gives it. It changes nothing and returns no prices, no candles and no source code. ${VISIBLE_TAB}`,
       inputSchema: z.object({ slot, id: indicatorId }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -736,7 +744,7 @@ export function registerVelaChartTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "Change an indicator's settings on my open Vela chart",
       description:
-        `Changes settings of one indicator on the chart the signed-in member has open right now in Vela, as its settings dialog would: a length, a source, a mode, a toggle, a colour. Name the indicator by the id vela_read_chart gives it and each setting by the name vela_get_indicator_settings lists; read the settings first rather than guessing names. Use it when the member asks to tune an indicator on their chart ("set the RSI length to 21", "turn off the labels"). Vela checks every value against what the indicator declares before anything changes: a setting it does not have, or a value it does not allow, changes nothing and the result says why and lists the settings. The indicator re-runs with the new values in front of the member, who is told an assistant changed their chart; the script itself is not edited (to change what an indicator does, quant_generate_pine_script). Returns each setting changed, from what to what, and what the chart shows afterwards. ${WAITS}`,
+        `Changes settings of one indicator on the chart the signed-in member has open right now in Vela, as its settings dialog would: a length, a source, a mode, a toggle, a colour. ${HOSTED_VELA} Name the indicator by the id vela_read_chart gives it and each setting by the name vela_get_indicator_settings lists; read the settings first rather than guessing names. Use it when the member asks to tune an indicator on their chart ("set the RSI length to 21", "turn off the labels"). Vela checks every value against what the indicator declares before anything changes: a setting it does not have, or a value it does not allow, changes nothing and the result says why and lists the settings. The indicator re-runs with the new values in front of the member, who is told an assistant changed their chart; the script itself is not edited (to change what an indicator does, quant_save_script or quant_generate_pine_script). Returns each setting changed, from what to what, and what the chart shows afterwards. ${WAITS}`,
       inputSchema: z.object({
         slot,
         id: indicatorId,

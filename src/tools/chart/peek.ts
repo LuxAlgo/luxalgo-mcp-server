@@ -24,6 +24,7 @@ import { registerProtectedTool } from "../../auth/protected-tool.js";
 import type { AuthRuntime } from "../../auth/runtime.js";
 import { AppApiError, AppAuthError, AppPermissionError, appSend } from "../../platform/app-client.js";
 import { errorMessage, textError } from "../_shared/result.js";
+import { usageLimitError } from "../_shared/usage.js";
 import { isMarketSource, marketFromKey, marketWords, type MemberMarket } from "../_shared/markets.js";
 import { CHART_ORIGIN, symbolChartUrl, velaInstrumentId } from "../_shared/vela.js";
 import { anyTimeframeWords } from "./market.js";
@@ -130,11 +131,15 @@ function answer(data: PeekAnswer): CallToolResult {
 /** Errors in words; sign-in and plan answers always go up to the auth wrapper (docs/auth.md §6). */
 function failure(error: unknown): CallToolResult {
   if (error instanceof AppAuthError || error instanceof AppPermissionError) throw error;
-  if (error instanceof AppApiError && error.status === 404) {
-    return textError("Seeing the member's open Vela chart is not available yet.");
-  }
-  if (error instanceof AppApiError && error.status === 429) {
-    return textError("Too many chart pictures asked for in the last minute. Wait a minute and try again.");
+  if (error instanceof AppApiError) {
+    if (error.status === 404) {
+      return textError("Seeing the member's open Vela chart is not available yet.");
+    }
+    const usageErr = usageLimitError(error, "Could not get a picture of the chart");
+    if (usageErr) return usageErr;
+    if (error.status === 429) {
+      return textError("Too many chart pictures asked for in the last minute. Wait a minute and try again.");
+    }
   }
   return textError(`Could not get a picture of the chart: ${errorMessage(error)}.`);
 }
@@ -147,7 +152,7 @@ export function registerChartPeekTools(server: McpServer, runtime: AuthRuntime) 
     {
       title: "See my open Vela chart",
       description:
-        "A picture of the chart the signed-in member has open right now in Vela, our next-generation charting platform, in their browser, as they see it, with the market, timeframe and indicators in words and a Vela link (chart_url). Use it when the member asks about the chart they have open in Vela (\"look at my chart\", \"what do you see here?\"). To show a market inside the chat instead, use chart_open. Works for crypto charts fed by an exchange only (Binance, Binance.US, Coinbase, Hyperliquid); for any other market it says so and sends no picture. The member's Vela tab must be open and visible; a first ask after a quiet spell can say no chart is open, and asking again a minute later works. The result carries no prices beyond what the picture shows. chart_index picks one chart of a multi-chart layout (0 is the first); without it, the chart the member is working on.",
+        "A picture of the chart the signed-in member has open right now in Hosted Vela (Web and Desktop at https://vela.luxalgo.com/chart), our next-generation charting platform, as they see it, with the market, timeframe and indicators in words and a Vela link (chart_url). Use it when the member asks to see the chart they have open in Vela (\"look at my chart\", \"what do you see here?\"). To inspect or change their Hosted Vela chart in words across any market, use vela_read_chart / vela_set_chart; to show an in-chat crypto preview instead, use chart_open. Works for crypto charts fed by an exchange only (Binance, Binance.US, Coinbase, Hyperliquid); for any other market it says so and sends no picture. The member's Vela tab must be open and visible; a first ask after a quiet spell can say no chart is open, and asking again a minute later works. The result carries no prices beyond what the picture shows. Uses a small amount of the member's Quant usage on success. chart_index picks one chart of a multi-chart layout (0 is the first); without it, the chart the member is working on.",
       inputSchema: z.object({
         chart_index: z
           .number()

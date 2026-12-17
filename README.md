@@ -8,7 +8,7 @@
 
 # LuxAlgo MCP
 
-**Vela, live in your chat.** Ask for a chart and it opens right in the conversation: a live chart from [Vela](https://vela.luxalgo.com/chart), the next-generation charting platform by LuxAlgo, that changes when you ask. Sign in with LuxAlgo and your AI works inside your own Vela too.
+**Quant and Vela, inside your own AI.** Connect your AI assistant or coding agent to [Vela](https://vela.luxalgo.com/chart), the next-generation charting platform by LuxAlgo, and **Quant**, our coding agent for Pine Script® v6, multi-asset backtests and autonomous Backtest Loops.
 
 [![npm](https://img.shields.io/npm/v/@luxalgo/mcp?style=flat-square&label=npm&labelColor=0a0a0a&color=35a2de)](https://www.npmjs.com/package/@luxalgo/mcp)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.LuxAlgo%2Fluxalgo--mcp--server-9200ff?style=flat-square&labelColor=0a0a0a)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.LuxAlgo/luxalgo-mcp-server)
@@ -18,39 +18,38 @@
 
 <img alt="A live BTC 4 hour Vela chart with RSI and a level at 80,000, opened from one sentence inside a chat" src="docs/images/vela-chart-in-chat.png" width="100%">
 
-- **Open a live chart from a sentence.** "Show BTC on 4 hour candles with RSI and a line at 80,000." It runs on the open-source core of Vela by LuxAlgo.
-- **Change it by asking.** Switch markets, add RSI or MACD, draw a level, shade a zone, zoom to a date range. The chart updates in place.
-- **Your AI reads it.** The last price, the day's change and each indicator's latest value, as you see them.
-- **Crypto and 24/7 stocks.** Crypto from Hyperliquid and Binance, and Hyperliquid's 24/7 stock perpetuals such as TSLA. **Open in Vela** takes the chart to the full platform.
+- **Bring Your Own AI for Pine Script® v6.** Write Pine Script® v6 directly with your own AI, validate it with LuxAlgo's official linter (`quant_validate_pine_script`), save straight to Vela `Indicators → My Scripts` (`quant_save_script`), and run server-side strategy backtests across US stocks, CME futures, forex, commodities, 22 Index CFDs and crypto (`quant_backtest_script`) — stretching your Quant usage up to 2× further.
+- **Interactive inline Vela widgets.** Backtests and saved scripts render crisp inline cards (`ui://vela/backtest-card`) with normalized percent equity curves (in-sample and held-out), derived KPIs and one-click **Open on Vela Chart** buttons. Autonomous Backtest Loops on Ultimate and Ultra plans render live auto-refreshing progress monitors (`ui://vela/backtest-loop`).
+- **Open a live in-chat crypto chart from a sentence.** "Show BTC on 4 hour candles with RSI and a line at 80,000." Runs on the open-source core of Vela by LuxAlgo for crypto from Hyperliquid and Binance plus Hyperliquid's 24/7 stock perpetuals such as TSLA (`chart_open`, `chart_command`).
 - **The Library.** 800+ indicators and 800+ concepts, with Pine Script® source where it is published and a link that opens each indicator on a Vela chart.
 - **Session statistics.** Gap fills, opening-range breakouts, weekday effects, each with its sample size and a 95% confidence interval: historical frequencies, never predictions.
 - **Prop firm simulations.** Your stats or real trades through a firm's exact rules: the chance you pass, the likely cost and the rule that ends most attempts.
 
-The chart shows in clients that display MCP Apps (ChatGPT today).
+Interactive widgets show in clients that display MCP Apps (ChatGPT and supporting MCP hosts).
 
-## Inside your Vela
+## Inside your Hosted Vela
 
-Sign in with LuxAlgo and your AI works in your own Vela:
+Sign in with LuxAlgo and your AI works directly inside your open Hosted Vela chart (Web at [vela.luxalgo.com/chart](https://vela.luxalgo.com/chart) and Vela Desktop) across every market Vela serves:
 
-- builds and edits your **watchlists**;
-- pulls up your **saved layouts**;
-- looks at **the chart you have open**;
-- reviews, logs and tags **your trades** in your Trade Journal.
+- reads and changes **markets, timeframes, chart types (including orderflow Footprint and TPO), scales and multi-chart layouts** (`vela_read_chart`, `vela_set_chart`);
+- marks up **fair value gaps, liquidity, order blocks, market structure and key levels** from the chart's candles with walkthrough bubbles (`vela_mark_up_chart`, `vela_draw_on_chart`);
+- adds, removes and tunes **LuxAlgo Library indicators and your saved Pine Script® scripts** (`vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`, plus `add_to_chart` from Quant);
+- manages your **watchlists**, **saved layouts**, **chart snapshots** (`chart_peek`) and **Trade Journal**.
 
-It never places trades, moves money or gives investment advice.
+It never places live trades, moves money or gives investment advice.
 
 ## Add it
 
 | Where | How | What you get |
 | --- | --- | --- |
-| **ChatGPT** | The approved LuxAlgo app: open **Plugins** in ChatGPT, search **LuxAlgo**, add it. | Everything above |
-| **Claude** | **Customize** > **Connectors** > **+** > **Add custom connector**: `https://claude.mcp.luxalgo.com/mcp` | The Library, prop firm simulations, session statistics and your Trade Journal; no chart or Vela account tools on this address yet |
-| **Claude Code** | `claude mcp add --transport http luxalgo https://mcp.luxalgo.com/mcp` | Everything above |
-| **Codex** | `codex mcp add luxalgo --url https://mcp.luxalgo.com/mcp` | Everything above |
-| **Cursor, VS Code, any client** | `https://mcp.luxalgo.com/mcp` ([Cursor](https://cursor.com/en/install-mcp?name=luxalgo&config=eyJ1cmwiOiJodHRwczovL21jcC5sdXhhbGdvLmNvbS9tY3AifQ==) · [VS Code](https://vscode.dev/redirect/mcp/install?name=luxalgo&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.luxalgo.com%2Fmcp%22%7D) one-click) | Everything above; the chart where the client shows MCP Apps |
+| **ChatGPT** | The approved LuxAlgo app: open **Plugins** in ChatGPT, search **LuxAlgo**, add it. | Quant, inline backtest & loop widgets, Hosted Vela chart control, in-chat crypto charts, Library, Edge Stats, Prop Firm Sim, watchlists, layouts & Trade Journal |
+| **Claude** | **Customize** > **Connectors** > **+** > **Add custom connector**: `https://claude.mcp.luxalgo.com/mcp` | The Library, prop firm simulations, session statistics and your Trade Journal; no chart, Quant or Vela control tools on this address yet |
+| **Claude Code** | `claude mcp add --transport http luxalgo https://mcp.luxalgo.com/mcp` | Everything above plus Market Trackers |
+| **Codex** | `codex mcp add luxalgo --url https://mcp.luxalgo.com/mcp` | Everything above plus Market Trackers |
+| **Cursor, VS Code, any client** | `https://mcp.luxalgo.com/mcp` ([Cursor](https://cursor.com/en/install-mcp?name=luxalgo&config=eyJ1cmwiOiJodHRwczovL21jcC5sdXhhbGdvLmNvbS9tY3AifQ==) · [VS Code](https://vscode.dev/redirect/mcp/install?name=luxalgo&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.luxalgo.com%2Fmcp%22%7D) one-click) | Everything above; inline widgets where the client shows MCP Apps |
 | **Your machine** | `npx -y @luxalgo/mcp` ([setup](docs/self-hosting.md#local-stdio)) | The Library, session statistics, prop firm simulations and your Trade Journal, plus read-only broker accounts; keys stay on your machine |
 
-No API key. Signing in with LuxAlgo is asked only for your own data: your Vela and your Trade Journal.
+No API key. Signing in with LuxAlgo is asked only for your own data: Quant, your Hosted Vela and your Trade Journal.
 
 ## Build your own Vela
 

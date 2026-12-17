@@ -76,6 +76,7 @@ export const PAPER = [
 export const QUANT = [
   "quant_generate_pine_script",
   "quant_validate_pine_script",
+  "quant_save_script",
   "quant_backtest_script",
   "quant_search_user_scripts",
   "get_user_script",
@@ -85,6 +86,7 @@ export const QUANT = [
   "quant_list_backtest_loops",
   "quant_get_backtest_loop_info",
   "quant_get_backtest_loop_strategy",
+  "quant_loop_sync",
 ];
 
 /**
@@ -232,6 +234,7 @@ export async function run({ client, check, callJson, callStructured, httpUrl, ra
     "public/llms.txt gives agents the Streamable HTTP URL, Quant & Vela tools, and billing links",
     llmsTxt.includes("https://mcp.luxalgo.com/mcp") &&
       llmsTxt.includes("quant_generate_pine_script") &&
+      llmsTxt.includes("quant_save_script") &&
       llmsTxt.includes("quant_backtest_script") &&
       llmsTxt.includes("quant_start_backtest_loop") &&
       llmsTxt.includes("vela_set_chart") &&
