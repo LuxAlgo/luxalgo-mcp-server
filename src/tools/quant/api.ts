@@ -46,6 +46,7 @@ export type PineLint = {
   errors: PineDiagnostic[];
   warnings: PineDiagnostic[];
   script: PineScriptInfo;
+  usage?: AgentQuantUsageSnapshot | null;
 };
 
 export type AgentQuantUsageSnapshot = {
@@ -89,6 +90,8 @@ export type PineGeneration = {
   durationMs: number;
   /** The member's script it was kept as, and whether that script is new; null when nothing was saved (no script, or one that does not pass yet). */
   savedScript: { id: string; created: boolean } | null;
+  /** Direct Vela chart link that opens and loads the saved script, when returned by the app. */
+  chartUrl?: string | null;
   /** Remaining Quant usage snapshot after the call, when returned by the app. */
   usage?: AgentQuantUsageSnapshot | null;
 };
@@ -99,11 +102,40 @@ export const generatePineScript = (body: { prompt: string; code?: string; script
 export const lintPineScript = (code: string) =>
   appSend<PineLint>("POST", "/api/agents/quant/pine/lint", { body: { code } });
 
+export type SaveUserScriptRequest = {
+  code: string;
+  scriptId?: string;
+  name?: string;
+  symbol?: string;
+  timeframe?: number;
+};
+
+export type SavedAgentScriptResult = {
+  saved: boolean;
+  scriptId: string | null;
+  name: string | null;
+  type: "indicator" | "strategy" | "library" | null;
+  created: boolean;
+  lint: {
+    valid: boolean;
+    errors: PineDiagnostic[];
+    warnings: PineDiagnostic[];
+    script: PineScriptInfo;
+  };
+  chartUrl: string | null;
+  usage?: AgentQuantUsageSnapshot | null;
+};
+
+export const saveUserScript = (body: SaveUserScriptRequest) =>
+  appSend<SavedAgentScriptResult>("POST", "/api/agents/quant/scripts", { body });
+
 // ── single-run server-side backtests ────────────────────────────────────────
 
 export type SingleBacktestRequest = {
   code?: string;
   scriptId?: string;
+  save?: boolean;
+  name?: string;
   symbol: string;
   timeframe: number;
   from?: string;
@@ -127,11 +159,15 @@ export type SingleBacktestStats = LoopBacktestStats & {
 export type SingleBacktestWindow = {
   metrics: Record<string, number | null>;
   backtest: SingleBacktestStats;
+  /** Downsampled normalized cumulative return %, starting at 0; carries zero raw OHLCV prices. */
+  equityCurvePct?: number[];
 };
 
 export type SingleBacktestResult = {
   id: string;
   scriptId: string | null;
+  scriptName?: string | null;
+  savedScript?: { id: string; created: boolean } | null;
   market: {
     symbol: string;
     resolvedTicker: string;

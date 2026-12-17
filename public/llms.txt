@@ -40,32 +40,44 @@ Point your MCP client at:
 `https://mcp.luxalgo.com/mcp`
 
 ### ChatGPT & Claude Apps
-- **ChatGPT:** Open Plugins, search **LuxAlgo**, and add the approved LuxAlgo app.
+- **ChatGPT:** Open Plugins, search **LuxAlgo**, and add the approved LuxAlgo app (Quant, inline backtest & loop widgets, Hosted Vela chart control, in-chat crypto charts, Library, Edge Stats, Prop Firm Sim, Journal).
 - **Claude (web, desktop, mobile custom connector):** Add custom connector URL `https://claude.mcp.luxalgo.com/mcp`.
 
-## 2. Verify Connection
+## 2. Recommended Workflow: Bring Your Own AI (BYO-AI)
 
-Once added, call `luxalgo_account` to complete OAuth sign-in and confirm the member's LuxAlgo account is connected. If the member has Vela open (Web or Desktop), call `vela_read_chart` to inspect their active chart.
+Stretch the member's Quant usage up to 2× further by writing Pine Script® v6 directly with your own AI model instead of spending Quant generation tokens:
 
-## 3. Billing & Plan Usage
+1. **Author Pine Script® v6 directly** in your own AI assistant or coding agent.
+2. **Validate** with `quant_validate_pine_script` (official LuxAlgo Pine Script® linter).
+3. **Save or Backtest & Plot Live:**
+   - **Indicators or libraries:** call `quant_save_script` (saves directly to `Indicators → My Scripts`, returns a one-click auto-loading `chart_url`, and with `add_to_chart: true` plots it live onto the member's open Hosted Vela chart).
+   - **Strategies:** call `quant_backtest_script` across US stocks, CME futures, forex, commodities, 22 Index CFDs and crypto (`save: true` by default so `chart_url` auto-loads it on Vela, and `add_to_chart: true` plots it live on their open Vela chart).
+4. **Use Quant's own model on demand:** call `quant_generate_pine_script` when the member specifically asks Quant's model to author or repair a script, or launch an autonomous multi-strategy search with `quant_plan_backtest_loop` -> `quant_start_backtest_loop`.
 
-- No separate API key is needed: LuxAlgo MCP uses the member's existing **LuxAlgo plan usage and extra usage**.
+## 3. Verify Connection
+
+Once added, call `luxalgo_account` to complete OAuth sign-in and confirm the member's LuxAlgo account is connected. If the member has Hosted Vela open (Web at `https://vela.luxalgo.com/chart` or Vela Desktop), call `vela_read_chart` to inspect their active chart.
+
+## 4. Billing & Plan Usage
+
+- No separate API key is needed: LuxAlgo MCP uses the member's existing **LuxAlgo plan usage and extra usage** (linting, saving, backtesting, Quant generation, Backtest Loops, and Hosted Vela chart control are metered against Quant usage).
 - Manage usage or add extra usage: `https://app.luxalgo.com/account/usage`
 - Upgrade plans (Ultimate and Ultra unlock autonomous Backtest Loops and higher Quant usage): `https://app.luxalgo.com/account/plan`
 - Developer/B2B pay-per-use Pine Script® API: `https://quant.run`
 
-## 4. Which Tools to Call
+## 5. Which Tools to Call
 
-- **Write or repair verified Pine Script® v6:** `quant_generate_pine_script`, `quant_validate_pine_script`
-- **Fast single-run multi-asset backtest (CME futures, US stocks, forex, commodities, crypto):** `quant_backtest_script` (returns derived in-sample and held-out metrics only)
-- **Autonomous multi-strategy search (Ultimate & Ultra):** `quant_plan_backtest_loop` -> show the plan and wait for the member's confirmation -> `quant_start_backtest_loop` -> `quant_get_backtest_loop_info` / `quant_get_backtest_loop_strategy`
-- **Control the member's live Vela chart (Web & Desktop):** `vela_read_chart`, `vela_set_chart`, `vela_mark_up_chart`, `vela_draw_on_chart`, `vela_remove_drawings`, `vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`
+- **BYO-AI Pine Script® v6 validation & saving:** `quant_validate_pine_script`, `quant_save_script` (saves to Vela `Indicators → My Scripts` with optional `add_to_chart: true`), `quant_search_user_scripts`, `get_user_script`
+- **Fast single-run multi-asset backtest (US stocks, CME futures, forex, commodities, 22 Index CFDs, crypto):** `quant_backtest_script` (auto-saves by default, supports `add_to_chart: true`, returns derived in-sample and held-out metrics plus normalized `%` equity curve; renders inline `ui://vela/backtest-card` widget)
+- **Quant's own Pine Script® authoring model:** `quant_generate_pine_script` (with optional `add_to_chart: true`)
+- **Autonomous multi-strategy search (Ultimate & Ultra):** `quant_plan_backtest_loop` -> show the plan and wait for the member's confirmation -> `quant_start_backtest_loop` -> `quant_get_backtest_loop_info` / `quant_get_backtest_loop_strategy` (renders live auto-refreshing `ui://vela/backtest-loop` widget)
+- **Control the member's live Hosted Vela chart (Web & Desktop — live on `/mcp` and ChatGPT `/mcp/openai`, ALL markets):** `vela_read_chart`, `vela_set_chart`, `vela_mark_up_chart`, `vela_draw_on_chart`, `vela_remove_drawings`, `vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`
+- **In-chat crypto preview chart (Vela's open-source core, crypto & Hyperliquid 24/7 perpetuals only):** `chart_open`, `chart_command` — do NOT use `chart_open` when the member asks to control their real Hosted Vela chart or view stocks, CME futures, forex, commodities or Index CFDs; use `vela_*` instead
 - **800+ LuxAlgo Library indicators & concepts:** `library_search`, `library_get_indicator`, `library_get_source_code`
 - **Trade Journal, Prop Firm Sim & Edge Stats:** `journal_*`, `propfirms_*`, `edge_*`
-- **Crypto in-chat chart (Hyperliquid / Binance):** `chart_open`, `chart_command` (for stocks, futures, and forex, pivot to `vela_set_chart` or `quant_backtest_script`)
 
-## 5. Ground Rules
+## 6. Ground Rules
 
-- Backtests and chart tools return derived statistics and structured chart state, never raw vendor OHLCV bar arrays.
+- Backtests and chart tools return derived statistics, normalized percent curves, and structured chart state — never raw vendor OHLCV bar arrays.
 - Always show a Backtest Loop plan to the member and wait for explicit approval before calling `quant_start_backtest_loop`.
 - Never give personalized investment advice or guarantee trading outcomes.

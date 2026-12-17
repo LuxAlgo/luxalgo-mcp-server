@@ -15,7 +15,7 @@ export const VELA_CHART_TOOLS = [
   "vela_set_indicator_settings",
 ] as const;
 
-/** Never on the Claude address; on the ChatGPT address only where asked for by name (_shared/member.ts). */
+/** Never on the Claude address; on the ChatGPT address in production and preview unless LUXALGO_CHART_CONTROL_TOOLS=off (_shared/member.ts). */
 const leftOutHere = (): boolean => answersFrozen() || (onChatGptAddress() && !chartControlOnChatGpt());
 
 /**

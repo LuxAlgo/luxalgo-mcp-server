@@ -39,6 +39,8 @@ import { registerProtectedTool } from "../../auth/protected-tool.js";
 import type { AuthRuntime } from "../../auth/runtime.js";
 import { AppApiError, AppAuthError, AppPermissionError } from "../../platform/app-client.js";
 import { errorMessage, ok, textError } from "../_shared/result.js";
+import { answersFrozen } from "../_shared/surface.js";
+import { UPGRADE_URL, USAGE_URL, usageLimitError } from "../_shared/usage.js";
 import { velaChartListedHere } from "../vela/index.js";
 import { OPEN_VELA, sendChartCommand } from "../vela/tools.js";
 import {
@@ -50,6 +52,7 @@ import {
   listBacktestLoops,
   planBacktestLoop,
   runBacktest,
+  saveUserScript,
   searchUserScripts,
   startBacktestLoop,
   stopBacktestLoop,
@@ -67,6 +70,7 @@ import {
   type SingleBacktestWindow,
   type UserScriptSummary,
 } from "./api.js";
+import { BACKTEST_CARD_URI, BACKTEST_LOOP_URI, registerQuantAppResources } from "./views.js";
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 /** Runs Quant on the member's usage; changes nothing they keep. */
@@ -75,8 +79,6 @@ const SPENDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: fa
 const START = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 const STOP = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
-const USAGE_URL = "https://app.luxalgo.com/account/usage";
-const UPGRADE_URL = "https://app.luxalgo.com/account/plan";
 const USAGE = "It uses the member's Quant usage on their LuxAlgo plan, metered by the LuxAlgo app.";
 const NOT_OPEN = "Quant from an AI assistant is not open on this LuxAlgo account yet (the LuxAlgo app answered 404).";
 const LOOP_IS =
@@ -409,8 +411,6 @@ function strategyWords(strategy: LoopStrategy): string {
   );
 }
 
-const USAGE_LIMIT_WIRE = /^USAGE_LIMIT_REACHED:(session|weekly):(.+)$/;
-
 /** Compact snake_case usage summary attached to metered tool outputs when the app returns one. */
 function usageOut(usage: AgentQuantUsageSnapshot | null | undefined) {
   if (!usage) return undefined;
@@ -474,6 +474,7 @@ function singleBacktestWindowOut(window: SingleBacktestWindow) {
       open_trades: window.backtest.openTrades,
       risk_halted: window.backtest.riskHalted,
     },
+    ...(Array.isArray(window.equityCurvePct) ? { equity_curve_pct: window.equityCurvePct } : {}),
   };
 }
 
@@ -495,9 +496,15 @@ function singleBacktestWindowWords(window: SingleBacktestWindow): string {
   return parts.join(", ");
 }
 
-function singleBacktestWords(result: SingleBacktestResult): string {
+function singleBacktestWords(result: SingleBacktestResult, onChart?: OnChart | null): string {
   const m = result.market;
   const held = result.outOfSample ? `\nHeld out: ${singleBacktestWindowWords(result.outOfSample)}.` : "";
+  const savedNote = result.savedScript
+    ? result.savedScript.created
+      ? `\nSaved to the member's Vela account as "${result.scriptName ?? "strategy"}" (script id ${result.savedScript.id}).`
+      : `\nUpdated saved script ${result.savedScript.id} in the member's Vela account.`
+    : "";
+  const onChartNote = onChart ? `\n${onChart.words}` : "";
   const historyNote = m.historyLimited
     ? `\nHistory was capped at ${m.maxHistoricalBars.toLocaleString("en-US")} bars on the member's plan (upgrade at ${UPGRADE_URL} for deeper history).`
     : "";
@@ -505,9 +512,20 @@ function singleBacktestWords(result: SingleBacktestResult): string {
     result.integrityWarnings.length > 0 ? `\nIntegrity warnings: ${result.integrityWarnings.join(" ")}` : "";
   return (
     `Backtest on ${m.resolvedTicker} (${m.source}, ${timeframeWords(m.timeframe)} bars, ${m.session} hours).\n` +
-    `In sample: ${singleBacktestWindowWords(result.inSample)}.${held}${historyNote}${warnings}\n` +
+    `In sample: ${singleBacktestWindowWords(result.inSample)}.${held}${savedNote}${onChartNote}${historyNote}${warnings}\n` +
     `${HISTORY_ONLY} Open in Vela: ${result.chartUrl}`
   );
+}
+
+/** Attaches an MCP App view resource URI to a tool result without disturbing existing _meta fields. */
+function withWidget(result: CallToolResult, uri: string): CallToolResult {
+  return {
+    ...result,
+    _meta: {
+      ...(result._meta ?? {}),
+      ui: { resourceUri: uri },
+    },
+  };
 }
 
 /** The app's refusals in words; sign-in and plan answers always go up to the auth wrapper. */
@@ -517,38 +535,8 @@ function failure(error: unknown, what: string): CallToolResult {
     if (error.status === 404 && /^Not available$/i.test(error.message)) {
       return textError(`${what}: ${NOT_OPEN}`);
     }
-    const wire = USAGE_LIMIT_WIRE.exec(error.message.trim());
-    if (wire) {
-      const windowName = wire[1] === "session" ? "session" : "weekly";
-      const resetsAt = wire[2]!;
-      return {
-        ...ok(
-          `${what}: You've reached your Quant ${windowName} usage limit (resets ${resetsAt}). Add extra usage or turn on auto-reload at ${USAGE_URL}, or upgrade your plan at ${UPGRADE_URL}.`,
-          { error_code: "usage_limit_reached", window: wire[1], resets_at: resetsAt, usage_url: USAGE_URL, upgrade_url: UPGRADE_URL },
-        ),
-        isError: true,
-      };
-    }
-    if (error.status === 402 || /out of Quant usage|not enough credits/i.test(error.message)) {
-      const hasLink = /https?:\/\//.test(error.message);
-      const message = hasLink
-        ? error.message
-        : `You're out of Quant usage. Add extra usage at ${USAGE_URL} or upgrade your plan at ${UPGRADE_URL}.`;
-      return {
-        ...ok(`${what}: ${message}`, { error_code: "insufficient_usage", usage_url: USAGE_URL, upgrade_url: UPGRADE_URL }),
-        isError: true,
-      };
-    }
-    if (error.status === 429 && /usage limit|weekly limit|session limit/i.test(error.message)) {
-      const hasLink = /https?:\/\//.test(error.message);
-      const message = hasLink
-        ? error.message
-        : `${error.message} Add extra usage at ${USAGE_URL} or upgrade your plan at ${UPGRADE_URL}.`;
-      return {
-        ...ok(`${what}: ${message}`, { error_code: "usage_limit_reached", usage_url: USAGE_URL, upgrade_url: UPGRADE_URL }),
-        isError: true,
-      };
-    }
+    const usageErr = usageLimitError(error, what);
+    if (usageErr) return usageErr;
   }
   return textError(`${what}: ${errorMessage(error)}`);
 }
@@ -556,6 +544,10 @@ function failure(error: unknown, what: string): CallToolResult {
 // ── registration ────────────────────────────────────────────────────────────
 
 export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
+  if (!answersFrozen()) {
+    registerQuantAppResources(server);
+  }
+
   // Offered only where the chart tools are listed, so every other address keeps this tool's definition as it is.
   const withChart = velaChartListedHere();
   const onChartWords = withChart
@@ -567,7 +559,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     "quant_generate_pine_script",
     {
       title: "Write Pine Script® with Quant",
-      description: `Has Quant, our coding agent, write a Pine Script® v6 indicator or strategy from a prompt, or change one in place: the script passed as \`code\`, or one of the member's saved scripts by its \`script_id\` (the result then has a unified diff). Quant works in the background with the Pine Script® reference, checks every attempt with LuxAlgo's linter and fixes what fails, until the script passes or its time runs out. Returns the script, whether it passes the linter and what is still flagged. A script that passes is saved to the member's LuxAlgo account as one of their Quant scripts, where they find it in Vela: a new script, or with \`script_id\` a new version of that script; the result says which, with its script_id. One that does not pass yet is saved nowhere: call again with it as \`code\` (and the same \`script_id\`, if any) and what is left to fix as the prompt.${onChartWords} ${USAGE} To only check a script the member already has, use quant_validate_pine_script, which uses no usage. To backtest a strategy on historical data, call quant_backtest_script. It writes code; it never runs or backtests it, and it is not trading advice.`,
+      description: `Has Quant, our coding agent, write a Pine Script® v6 indicator or strategy from a prompt, or change one in place: the script passed as \`code\`, or one of the member's saved scripts by its \`script_id\` (the result then has a unified diff). To stretch the member's Quant usage up to 2× further, prefer writing Pine Script® v6 directly with your own AI, validating it with quant_validate_pine_script, and saving or testing it with quant_save_script / quant_backtest_script; use quant_generate_pine_script when the member specifically asks Quant's own model to author or repair a script. Quant works in the background with the Pine Script® reference, checks every attempt with LuxAlgo's linter and fixes what fails, until the script passes or its time runs out. Returns the script, whether it passes the linter, what is still flagged, and a Vela chart link (chart_url) when saved. A script that passes is saved to the member's LuxAlgo account as one of their Quant scripts, where they find it in Vela: a new script, or with \`script_id\` a new version of that script; the result says which, with its script_id. One that does not pass yet is saved nowhere: call again with it as \`code\` (and the same \`script_id\`, if any) and what is left to fix as the prompt.${onChartWords} ${USAGE} To backtest a strategy on historical data, call quant_backtest_script. It writes code; it never runs or backtests it, and it is not trading advice.`,
       inputSchema: z.object({
         prompt: z
           .string()
@@ -641,6 +633,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           script_id: saved?.id ?? null,
           ...(saved ? { saved_as: saved.created ? "new_script" : "new_version" } : {}),
           ...(onChart ? { on_chart: onChart.status, ...(onChart.name ? { on_chart_as: onChart.name } : {}) } : {}),
+          ...(generation.chartUrl ? { chart_url: generation.chartUrl } : {}),
           ...(exhausted ? { usage_url: USAGE_URL, upgrade_url: UPGRADE_URL } : {}),
           ...(usage ? { usage } : {}),
         };
@@ -664,8 +657,9 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           generation.lint.valid === true
             ? `It passes LuxAlgo's linter. ${kept}`
             : `It does not pass LuxAlgo's linter yet (${plural(generation.lint.errors.length, "error")}), so it was not saved:\n${diagnosticLines(generation.lint.errors)}\nCall quant_generate_pine_script again with this script as \`code\`${script_id ? " and the same script_id" : ""} to fix them.`;
+        const chartLink = generation.chartUrl ? ` Open in Vela: ${generation.chartUrl}` : "";
         const text =
-          `${code || script_id ? "Changed" : "Written"} by Quant in ${plural(generation.attempts, "attempt")}. ${verdict}${onChart ? ` ${onChart.words}` : ""}` +
+          `${code || script_id ? "Changed" : "Written"} by Quant in ${plural(generation.attempts, "attempt")}. ${verdict}${onChart ? ` ${onChart.words}` : ""}${chartLink}` +
           `${generation.comment ? `\n\n${generation.comment}` : ""}\n\n\`\`\`pine\n${generation.code.replace(/\s+$/, "")}\n\`\`\``;
         return ok(text, structured);
       } catch (error) {
@@ -681,7 +675,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     {
       title: "Check Pine Script® with LuxAlgo's linter",
       description:
-        "Checks a Pine Script® source with LuxAlgo's linter, the one Quant checks its own scripts with: whether it is valid (no errors), every error and warning with its code, message and position (1-based line and column), and what the script declares (indicator, strategy or library, its title, Pine version and overlay). It reads the source only: nothing runs, nothing is saved, and it uses no Quant usage. Use it before telling the member a script works, and after editing one by hand. To have the errors fixed, pass the script to quant_generate_pine_script.",
+        "Checks a Pine Script® source with LuxAlgo's linter, the one Quant checks its own scripts with: whether it is valid (no errors), every error and warning with its code, message and position (1-based line and column), and what the script declares (indicator, strategy or library, its title, Pine version and overlay). It reads the source only: nothing runs and nothing is saved. Uses a small amount of the member's Quant usage, metered by the LuxAlgo app. Ideal for the Bring Your Own AI workflow: write Pine Script® v6 directly with your own AI, validate it here, then save it to Vela with quant_save_script or test a strategy with quant_backtest_script. To have Quant's own model repair errors instead, pass the script to quant_generate_pine_script.",
       inputSchema: z.object({
         code: z.string().min(1).max(CODE_CHARS).describe("The complete Pine Script® source to check."),
       }),
@@ -690,12 +684,136 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     async ({ code }) => {
       try {
         const lint = await lintPineScript(code);
+        const usage = usageOut(lint.usage);
         const text = lint.valid
           ? `Valid: no errors${lint.warnings.length > 0 ? `, ${plural(lint.warnings.length, "warning")}:\n${diagnosticLines(lint.warnings)}` : " and no warnings."}`
           : `Not valid: ${plural(lint.errors.length, "error")}.\n${diagnosticLines(lint.errors)}`;
-        return ok(text, { valid: lint.valid, errors: lint.errors, warnings: lint.warnings, script: lint.script });
+        return ok(text, {
+          valid: lint.valid,
+          errors: lint.errors,
+          warnings: lint.warnings,
+          script: lint.script,
+          ...(usage ? { usage } : {}),
+        });
       } catch (error) {
         return failure(error, "The script was not checked");
+      }
+    },
+  );
+
+  registerProtectedTool(
+    server,
+    runtime,
+    "quant_save_script",
+    {
+      title: "Save Pine Script® to Vela",
+      description: `Lints and saves a Pine Script® v6 indicator, strategy or library directly to the signed-in member's Vela account (Indicators → My Scripts), returning a one-click auto-loading chart link (chart_url). Built for the Bring Your Own AI workflow: write Pine Script® v6 directly with your own AI, validate with quant_validate_pine_script, then save straight to Vela here (and optionally plot it live on their open Vela chart with \`add_to_chart: true\`) so the member's Quant usage stretches up to 2× further without spending Quant generation tokens. Pass \`script_id\` to update an existing saved script in place, or leave it out to create a new script. If the script fails LuxAlgo's linter, nothing is saved and every error is returned so you can fix it and retry.${withChart ? " With `add_to_chart` (off by default), a valid saved script is also put on the chart the member has open right now in Vela, the one they used last, updating in place if already on that chart." : ""} Uses a small amount of the member's Quant usage, metered by the LuxAlgo app.`,
+      inputSchema: z.object({
+        code: z.string().min(1).max(CODE_CHARS).describe("The complete Pine Script® v6 source to lint and save."),
+        script_id: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Optional id of one of the member's existing scripts to update in place (from quant_search_user_scripts or a previous save)."),
+        name: z.string().trim().min(1).max(120).optional().describe("Optional display name for the saved script (defaults to the script's declared title)."),
+        symbol: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe('Optional market symbol to pre-select in the returned chart_url, e.g. "AAPL", "NQ1!", "BTCUSDT".'),
+        timeframe: z
+          .union([z.number().int().min(1).max(43_200), z.string().trim().min(1).max(16)])
+          .optional()
+          .describe('Optional bar size for the returned chart_url, e.g. "15m", "1h", "4h", "1d" or integer minutes.'),
+        ...(withChart
+          ? {
+              add_to_chart: z
+                .boolean()
+                .optional()
+                .describe(
+                  "Also put the saved script on the chart the member has open right now in Vela, the one they used last. False by default: set it only when the member asked to see it on their chart.",
+                ),
+            }
+          : {}),
+      }),
+      annotations: { ...SPENDS, openWorldHint: withChart },
+      _meta: {
+        ui: { resourceUri: BACKTEST_CARD_URI },
+        "ui/resourceUri": BACKTEST_CARD_URI,
+        "openai/outputTemplate": BACKTEST_CARD_URI,
+        "openai/toolInvocation/invoking": "Saving script to Vela",
+        "openai/toolInvocation/invoked": "Script saved to Vela",
+      },
+    },
+    async (input) => {
+      const addToChart = withChart && (input as { add_to_chart?: boolean }).add_to_chart === true;
+      const startedAt = Date.now();
+      let timeframeMinutes: number | undefined;
+      if (input.timeframe !== undefined) {
+        const parsed = parseTimeframeMinutes(input.timeframe);
+        if (parsed === null) {
+          return withWidget(
+            textError(
+              `The script was not saved: Unrecognized timeframe "${String(input.timeframe)}". Use e.g. "15m", "1h", "4h", "1d" or integer minutes (1 to 43200).`,
+            ),
+            BACKTEST_CARD_URI,
+          );
+        }
+        timeframeMinutes = parsed;
+      }
+      try {
+        const result = await saveUserScript({
+          code: input.code,
+          ...(input.script_id !== undefined ? { scriptId: input.script_id } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.symbol !== undefined ? { symbol: input.symbol } : {}),
+          ...(timeframeMinutes !== undefined ? { timeframe: timeframeMinutes } : {}),
+        });
+        const onChart: OnChart | null = !addToChart
+          ? null
+          : result.saved && result.scriptId
+            ? await putOnChart(result.scriptId, startedAt)
+            : { status: "not_added", words: "It was not put on the member's Vela chart: only a script that passes and is saved goes there." };
+        const usage = usageOut(result.usage);
+        const structured = {
+          saved: result.saved,
+          script_id: result.scriptId,
+          script_name: result.name,
+          type: result.type,
+          created: result.created,
+          ...(result.saved ? { saved_as: result.created ? "new_script" : "new_version" } : {}),
+          valid: result.lint.valid,
+          errors: result.lint.errors,
+          warnings: result.lint.warnings,
+          script: result.lint.script,
+          ...(input.symbol !== undefined ? { symbol: input.symbol } : {}),
+          ...(timeframeMinutes !== undefined ? { timeframe: timeframeMinutes } : {}),
+          ...(onChart ? { on_chart: onChart.status, ...(onChart.name ? { on_chart_as: onChart.name } : {}) } : {}),
+          ...(result.chartUrl ? { chart_url: result.chartUrl } : {}),
+          ...(usage ? { usage } : {}),
+        };
+        if (!result.saved) {
+          const text = !result.lint.valid
+            ? `Not saved: the script did not pass LuxAlgo's linter (${plural(result.lint.errors.length, "error")}):\n${diagnosticLines(result.lint.errors)}\nFix the errors and call quant_save_script again.`
+            : "The script could not be saved to the member's Vela account.";
+          return withWidget({ ...ok(text, structured), ...(result.lint.valid ? { isError: true } : {}) }, BACKTEST_CARD_URI);
+        }
+        const label = result.name ?? result.lint.script?.title ?? "Pine Script®";
+        const kind = result.type ?? result.lint.script?.type ?? "script";
+        const action = result.created
+          ? `Saved "${label}" (${kind}) to the member's Vela account (Indicators → My Scripts, script id ${result.scriptId}).`
+          : `Updated "${label}" (${kind}) in the member's Vela account (script id ${result.scriptId}).`;
+        const warnings =
+          result.lint.warnings.length > 0 ? ` ${plural(result.lint.warnings.length, "warning")}:\n${diagnosticLines(result.lint.warnings)}` : "";
+        const chartLink = result.chartUrl ? ` Open in Vela: ${result.chartUrl}` : "";
+        const text = `${action}${warnings}${onChart ? ` ${onChart.words}` : ""}${chartLink}`;
+        return withWidget(ok(text, structured), BACKTEST_CARD_URI);
+      } catch (error) {
+        return withWidget(failure(error, "The script was not saved"), BACKTEST_CARD_URI);
       }
     },
   );
@@ -706,7 +824,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     "quant_backtest_script",
     {
       title: "Backtest a Pine Script® strategy",
-      description: `Runs a single server-side Pine Script® strategy backtest on LuxAlgo's market data across crypto, US stocks, CME futures, forex and commodities (e.g. BTCUSDT, NQ1!, ES1!, GC1!, AAPL, SPY, EURUSD, XAUUSD), inside an isolated sandbox, and returns derived statistics only: net profit, profit factor, trade count, win rate, max drawdown, Sharpe, Sortino, CAGR, buy & hold, optional held-out (out-of-sample) split, integrity warnings and a Vela link. Pass either \`code\` (e.g. a local .pine file) or \`script_id\` (one of the member's saved scripts). Never returns raw OHLCV bars or individual trades. Use this to test and iterate quickly on a strategy before launching a multi-hour autonomous search with quant_plan_backtest_loop. ${USAGE} ${HISTORY_ONLY}`,
+      description: `Runs a single server-side Pine Script® strategy backtest on LuxAlgo's market data across crypto, US stocks, CME futures, forex and commodities (e.g. BTCUSDT, NQ1!, ES1!, GC1!, AAPL, SPY, EURUSD, XAUUSD), inside an isolated sandbox, and returns derived statistics and a normalized percent equity curve (never raw OHLCV bars or individual trades): net profit, profit factor, trade count, win rate, max drawdown, Sharpe, Sortino, CAGR, buy & hold, optional held-out (out-of-sample) split, integrity warnings and a Vela link. Pass either \`code\` (e.g. Pine Script® written directly by your own AI or a local .pine file) or \`script_id\` (one of the member's saved scripts). When \`code\` is passed, the strategy is auto-saved to the member's Vela account by default (\`save: true\`) so \`chart_url\` opens and loads it automatically on a Vela chart.${withChart ? " With `add_to_chart` (off by default), the saved strategy is also put on the chart the member has open right now in Vela, the one they used last." : ""} Use this to test and iterate quickly with your own AI before launching a multi-hour autonomous search with quant_plan_backtest_loop. ${USAGE} ${HISTORY_ONLY}`,
       inputSchema: z.object({
         code: z
           .string()
@@ -721,6 +839,17 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           .max(128)
           .optional()
           .describe("Id of one of the member's saved Pine Script® strategies, from quant_search_user_scripts. Pass either code or script_id."),
+        save: z
+          .boolean()
+          .optional()
+          .describe("Save the strategy to the member's Vela account so chart_url auto-loads it on the chart (default true when passing code)."),
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe("Optional display name when saving the strategy (defaults to the strategy's declared title)."),
         symbol: z
           .string()
           .trim()
@@ -772,23 +901,46 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         slippage_ticks: z.number().int().min(0).max(1_000).optional().describe("Override slippage in ticks."),
         side: z.enum(["all", "long", "short"]).optional().describe("Restrict entries to long, short, or all."),
         pyramiding: z.number().int().min(0).max(100).optional().describe("Override max pyramiding entries."),
+        ...(withChart
+          ? {
+              add_to_chart: z
+                .boolean()
+                .optional()
+                .describe(
+                  "Also put the saved strategy on the chart the member has open right now in Vela, the one they used last. False by default: set it only when the member asked to see it on their chart.",
+                ),
+            }
+          : {}),
       }),
-      annotations: SPENDS,
+      annotations: { ...SPENDS, openWorldHint: withChart },
+      _meta: {
+        ui: { resourceUri: BACKTEST_CARD_URI },
+        "ui/resourceUri": BACKTEST_CARD_URI,
+        "openai/outputTemplate": BACKTEST_CARD_URI,
+        "openai/toolInvocation/invoking": "Running Vela backtest",
+        "openai/toolInvocation/invoked": "Backtest ready",
+      },
     },
     async (input) => {
       if ((input.code !== undefined) === (input.script_id !== undefined)) {
-        return textError("The backtest did not run: Pass exactly one of `code` or `script_id`.");
+        return withWidget(textError("The backtest did not run: Pass exactly one of `code` or `script_id`."), BACKTEST_CARD_URI);
       }
       const timeframeMinutes = parseTimeframeMinutes(input.timeframe);
       if (timeframeMinutes === null) {
-        return textError(
-          `The backtest did not run: Unrecognized timeframe "${String(input.timeframe)}". Use e.g. "15m", "1h", "4h", "1d" or integer minutes (1 to 43200).`,
+        return withWidget(
+          textError(
+            `The backtest did not run: Unrecognized timeframe "${String(input.timeframe)}". Use e.g. "15m", "1h", "4h", "1d" or integer minutes (1 to 43200).`,
+          ),
+          BACKTEST_CARD_URI,
         );
       }
+      const addToChart = withChart && (input as { add_to_chart?: boolean }).add_to_chart === true;
+      const startedAt = Date.now();
       try {
         const result = await runBacktest({
-          ...(input.code !== undefined ? { code: input.code } : {}),
-          ...(input.script_id !== undefined ? { scriptId: input.script_id } : {}),
+          ...(input.code !== undefined ? { code: input.code, save: input.save ?? true } : {}),
+          ...(input.script_id !== undefined ? { scriptId: input.script_id, ...(input.save !== undefined ? { save: input.save } : {}) } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
           symbol: input.symbol,
           timeframe: timeframeMinutes,
           ...(input.from !== undefined ? { from: input.from } : {}),
@@ -802,29 +954,42 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           ...(input.side !== undefined ? { side: input.side } : {}),
           ...(input.pyramiding !== undefined ? { pyramiding: input.pyramiding } : {}),
         });
+        const effectiveScriptId = result.scriptId ?? result.savedScript?.id ?? null;
+        const onChart: OnChart | null = !addToChart
+          ? null
+          : effectiveScriptId
+            ? await putOnChart(effectiveScriptId, startedAt)
+            : { status: "not_added", words: "It was not put on the member's Vela chart because the strategy was not saved (set save: true or pass script_id)." };
         const usage = usageOut(result.usage);
-        return ok(singleBacktestWords(result), {
-          id: result.id,
-          ...(result.scriptId ? { script_id: result.scriptId } : {}),
-          market: {
-            symbol: result.market.symbol,
-            resolved_ticker: result.market.resolvedTicker,
-            source: result.market.source,
-            timeframe: result.market.timeframe,
-            session: result.market.session,
-            history_limited: result.market.historyLimited,
-            max_historical_bars: result.market.maxHistoricalBars,
-          },
-          in_sample: singleBacktestWindowOut(result.inSample),
-          out_of_sample: result.outOfSample ? singleBacktestWindowOut(result.outOfSample) : null,
-          integrity_warnings: result.integrityWarnings,
-          chart_url: result.chartUrl,
-          duration_ms: result.durationMs,
-          ...(result.market.historyLimited ? { upgrade_url: UPGRADE_URL } : {}),
-          ...(usage ? { usage } : {}),
-        });
+        return withWidget(
+          ok(singleBacktestWords(result, onChart), {
+            id: result.id,
+            ...(effectiveScriptId ? { script_id: effectiveScriptId } : {}),
+            ...(result.scriptName ? { script_name: result.scriptName } : {}),
+            saved: Boolean(result.savedScript || effectiveScriptId),
+            ...(result.savedScript ? { saved_as: result.savedScript.created ? "new_script" : "new_version" } : {}),
+            market: {
+              symbol: result.market.symbol,
+              resolved_ticker: result.market.resolvedTicker,
+              source: result.market.source,
+              timeframe: result.market.timeframe,
+              session: result.market.session,
+              history_limited: result.market.historyLimited,
+              max_historical_bars: result.market.maxHistoricalBars,
+            },
+            in_sample: singleBacktestWindowOut(result.inSample),
+            out_of_sample: result.outOfSample ? singleBacktestWindowOut(result.outOfSample) : null,
+            integrity_warnings: result.integrityWarnings,
+            ...(onChart ? { on_chart: onChart.status, ...(onChart.name ? { on_chart_as: onChart.name } : {}) } : {}),
+            chart_url: result.chartUrl,
+            duration_ms: result.durationMs,
+            ...(result.market.historyLimited ? { upgrade_url: UPGRADE_URL } : {}),
+            ...(usage ? { usage } : {}),
+          }),
+          BACKTEST_CARD_URI,
+        );
       } catch (error) {
-        return failure(error, "The backtest did not run");
+        return withWidget(failure(error, "The backtest did not run"), BACKTEST_CARD_URI);
       }
     },
   );
@@ -870,7 +1035,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     {
       title: "Get one of my scripts",
       description:
-        "The full Pine Script® source of one of the signed-in member's own scripts, by its id from quant_search_user_scripts, with its name, kind and origin. Kept apart from the search because sources are long: call it only when the code itself is needed, for example to change it with quant_generate_pine_script or check it with quant_validate_pine_script. It reads only the member's own scripts; for a LuxAlgo Library indicator's source use library_get_source_code.",
+        "The full Pine Script® source of one of the signed-in member's own scripts, by its id from quant_search_user_scripts, with its name, kind and origin. Kept apart from the search because sources are long: call it only when the code itself is needed, for example to edit and save it with quant_save_script, change it with quant_generate_pine_script, or check it with quant_validate_pine_script. It reads only the member's own scripts; for a LuxAlgo Library indicator's source use library_get_source_code.",
       inputSchema: z.object({
         script_id: z.string().trim().min(1).max(128).describe("The script's id, from quant_search_user_scripts."),
       }),
@@ -943,6 +1108,13 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         plan_id: z.string().trim().min(1).max(128).describe("The plan_id quant_plan_backtest_loop returned."),
       }),
       annotations: START,
+      _meta: {
+        ui: { resourceUri: BACKTEST_LOOP_URI },
+        "ui/resourceUri": BACKTEST_LOOP_URI,
+        "openai/outputTemplate": BACKTEST_LOOP_URI,
+        "openai/toolInvocation/invoking": "Starting Vela backtest loop",
+        "openai/toolInvocation/invoked": "Backtest loop started",
+      },
     },
     async ({ plan_id }) => {
       try {
@@ -951,14 +1123,17 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         const text = isGoing(started.status)
           ? `Started: the backtest loop is ${statusWords(started.status)} on LuxAlgo's servers (loop id ${started.loopId}). It uses the member's Quant usage until it ends; quant_stop_backtest_loop stops it, and quant_get_backtest_loop_info says where it stands and what it has found so far. Its Loop Report in Vela: ${started.reportUrl}`
           : `Nothing new was started: this plan already started loop ${started.loopId}, which already ended (${statusWords(started.status)}). A plan starts at most one loop; to run another, plan again with quant_plan_backtest_loop.`;
-        return ok(text, {
-          loop_id: started.loopId,
-          status: started.status,
-          running: isGoing(started.status),
-          report_url: started.reportUrl,
-        });
+        return withWidget(
+          ok(text, {
+            loop_id: started.loopId,
+            status: started.status,
+            running: isGoing(started.status),
+            report_url: started.reportUrl,
+          }),
+          BACKTEST_LOOP_URI,
+        );
       } catch (error) {
-        return failure(error, "Nothing was started");
+        return withWidget(failure(error, "Nothing was started"), BACKTEST_LOOP_URI);
       }
     },
   );
@@ -1024,6 +1199,13 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
       description: `Where one of the member's backtest loops stands, by its id: its status and whether it is still active, why it stopped when it did, Quant's closing summary once it ended, its markets, how many strategies it found against how many the plan asked for, its attempts and the time it has used against its limit, its report_url, and what it found so far: \`strategies\`, its best ones (10 at most) with each one's id, attempt number, whether it meets every criterion, its in-sample score (0 to 100) and a line on what it does, and \`best_strategy_id\`, the first of them. Best means the ones that meet every criterion on every market, held-out data included, then the highest score; while nothing passes, it is the closest attempt, so say so. Read one with quant_get_backtest_loop_strategy. ${CHART_IN_VELA} While a loop is running, ask again no more than about once a minute.`,
       inputSchema: z.object({ loop_id: loopIdInput }),
       annotations: READ,
+      _meta: {
+        ui: { resourceUri: BACKTEST_LOOP_URI },
+        "ui/resourceUri": BACKTEST_LOOP_URI,
+        "openai/outputTemplate": BACKTEST_LOOP_URI,
+        "openai/toolInvocation/invoking": "Reading backtest loop status",
+        "openai/toolInvocation/invoked": "Backtest loop status ready",
+      },
     },
     async ({ loop_id }) => {
       try {
@@ -1034,9 +1216,9 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           `${loop.statusReason && !loop.summary?.includes(loop.statusReason) ? ` ${loop.statusReason}` : ""}` +
           `${foundWords(loop)} Its Loop Report in Vela: ${loop.reportUrl}` +
           `${loop.summary ? `\n\n${loop.summary}` : ""}`;
-        return ok(text, { loop: loopInfoOut(loop) });
+        return withWidget(ok(text, { loop: loopInfoOut(loop) }), BACKTEST_LOOP_URI);
       } catch (error) {
-        return failure(error, "The loop was not read");
+        return withWidget(failure(error, "The loop was not read"), BACKTEST_LOOP_URI);
       }
     },
   );
@@ -1067,6 +1249,33 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         return ok(text, { strategy: strategyOut(strategy) });
       } catch (error) {
         return failure(error, "The strategy was not read");
+      }
+    },
+  );
+
+  registerProtectedTool(
+    server,
+    runtime,
+    "quant_loop_sync",
+    {
+      title: "Backtest loop view sync",
+      description:
+        "Used by the backtest loop widget itself, not by the model: polls an active backtest loop's status, attempt count, elapsed time and ranked strategies. Reads only; uses no Quant usage.",
+      inputSchema: z.object({ loop_id: loopIdInput }),
+      annotations: READ,
+      _meta: {
+        // No resourceUri: a host must not render a second view for the widget's poll.
+        ui: { visibility: ["app"] },
+        "openai/widgetAccessible": true,
+        "openai/visibility": "private",
+      },
+    },
+    async ({ loop_id }) => {
+      try {
+        const loop = await getBacktestLoop(loop_id);
+        return ok(`${loopWords(loop)}.`, { loop: loopInfoOut(loop) });
+      } catch (error) {
+        return failure(error, "The loop was not read");
       }
     },
   );

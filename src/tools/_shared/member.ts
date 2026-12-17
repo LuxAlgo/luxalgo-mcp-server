@@ -44,9 +44,9 @@ export const paperToolsEnabled = (): boolean =>
   process.env.LUXALGO_PAPER_TOOLS === "on" || process.env.VERCEL_ENV === "preview";
 
 /**
- * Quant for the member's AI assistant (tools/quant): Pine Script® generation
- * and linting, the member's scripts and their backtest loops. Its own switch:
- * three of its tools spend the member's Quant usage.
+ * Quant for the member's AI assistant (tools/quant): Pine Script® generation,
+ * linting, saving, single-run backtests, the member's scripts and backtest
+ * loops. Its own switch: its metered tools use the member's Quant usage.
  *
  * Live on the hosted addresses since 2026-11-19: on for every Vercel
  * deployment, production included, and LUXALGO_QUANT_TOOLS=off there switches
@@ -62,19 +62,16 @@ export const quantToolsEnabled = (): boolean => {
 };
 
 /**
- * The member's open Vela chart, read and changed by their AI assistant
- * (tools/vela): its market, timeframe, look and layout, a pro's markup and
- * drawings. Its own switch, since it changes what the member sees in their
- * browser.
+ * The member's open Hosted Vela chart (Web & Desktop), read and changed by
+ * their AI assistant (tools/vela): its market, timeframe, look and layout, a
+ * pro's markup, drawings, indicators and settings.
  *
  * On for every Vercel deployment, production included, and
  * LUXALGO_CHART_CONTROL_TOOLS=off there switches it off again (set it and
  * redeploy). Anywhere else (stdio, a self-hosted server, the tests) it needs
  * LUXALGO_CHART_CONTROL_TOOLS=on. The app's own switch is its PostHog flag
- * `agent-chart-control`, which decides member by member and takes effect
- * within a minute and without a deploy: while it is off for a member the
- * tools tell them it is not available yet. Turn that off first when
- * something is wrong.
+ * `agent-chart-control`, which is live for members and takes effect within a
+ * minute without a deploy: turn that off first when something is wrong.
  */
 export const chartControlToolsEnabled = (): boolean => {
   const asked = process.env.LUXALGO_CHART_CONTROL_TOOLS;
@@ -83,14 +80,16 @@ export const chartControlToolsEnabled = (): boolean => {
 };
 
 /**
- * Whether those tools are also listed on the ChatGPT address. Not by default
- * in production: that address is the one OpenAI's plugin directory reviewed,
- * and the app's flag is not open to every member yet, so it would list nine
- * tools that tell most people they are not available. Listed there with
- * LUXALGO_CHART_CONTROL_TOOLS=on, and on a Vercel preview.
+ * Whether those tools are also listed on the ChatGPT address (`/mcp/openai`).
+ * Live in production and preview now that `agent-chart-control` is live for
+ * members; `LUXALGO_CHART_CONTROL_TOOLS=off` switches them off everywhere.
+ * Never on the Claude address, which stays frozen (`answersFrozen()`).
  */
-export const chartControlOnChatGpt = (): boolean =>
-  process.env.LUXALGO_CHART_CONTROL_TOOLS === "on" || process.env.VERCEL_ENV === "preview";
+export const chartControlOnChatGpt = (): boolean => {
+  const asked = process.env.LUXALGO_CHART_CONTROL_TOOLS;
+  if (asked === "off") return false;
+  return asked === "on" || process.env.VERCEL_ENV === "preview" || process.env.VERCEL_ENV === "production";
+};
 
 /**
  * A domain of the member's own data: every tool needs a signed-in member
