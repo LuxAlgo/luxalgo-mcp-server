@@ -1,14 +1,12 @@
 /*
-  ui://vela/backtest-card — Self-contained MCP App widget for
-  quant_backtest_script and quant_save_script.
+  ui://vela/backtest-card — Native Vela terminal view for quant_backtest_script
+  and quant_save_script.
 
-  Renders four clean states with zero external network requests:
-    1. Backtest summary card (normalized % equity curve IS + optional OOS,
-       6 KPI tiles, held-out OOS strip, "Open on Vela Chart →" CTA).
-    2. Saved script / indicator card (Pine v6 lint status, My Scripts badge,
-       live chart badge, "Open on Vela Chart →" CTA).
-    3. Out-of-usage paywall card (Add Extra Usage + Upgrade Plan links).
-    4. Loading skeleton (pre-populated from tool input symbol/timeframe).
+  Zero external network requests. Renders a HiDPI ResizeObserver-driven Canvas
+  equity curve (green above 0%, red below 0%, crisp 1:1 labels at every width,
+  interactive hover crosshair + tooltip), Vela's hairline-divided KPI strip,
+  lower performance/benchmark/OOS analytics drawers in side-panel/fullscreen
+  mode, saved-script status view, and out-of-usage paywall view.
 
   Zero raw OHLCV prices are ever displayed.
 */
@@ -22,14 +20,20 @@ type BacktestStats = {
   net_profit?: number;
   gross_profit?: number;
   gross_loss?: number;
+  open_profit?: number;
   cagr_pct?: number;
   max_drawdown?: number;
   max_drawdown_pct?: number;
+  max_runup?: number;
+  max_runup_pct?: number;
   sharpe_ratio?: number;
   sortino_ratio?: number;
+  buy_and_hold_pnl?: number;
   buy_and_hold_pct?: number;
+  strategy_outperformance?: number;
   closed_trades?: number;
   open_trades?: number;
+  risk_halted?: boolean;
 };
 
 type BacktestWindow = {
@@ -46,7 +50,6 @@ type PineDiagnostic = {
 };
 
 type CardPayload = {
-  // Backtest fields
   id?: string;
   name?: string | null;
   script_id?: string | null;
@@ -81,7 +84,6 @@ type CardPayload = {
   on_chart?: string;
   on_chart_as?: string;
   chart_url?: string | null;
-  // Error / paywall fields
   error_code?: string;
   window?: string;
   resets_at?: string;
@@ -93,11 +95,31 @@ const USAGE_URL = "https://app.luxalgo.com/account/usage";
 const UPGRADE_URL = "https://app.luxalgo.com/account/plan";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// Official Vela Morning Star V paths (matches LuxAlgo/app logos/vela.tsx)
+const VELA_V_PATHS = [
+  "M0 -140L32.91 -140L77.52 -62.73L61.06 -34.24Z",
+  "M161.66 -140L128.75 -140L84.14 -62.73L100.59 -34.24Z",
+  "M80.83 -52.04L95.85 -26.02L80.83 0L65.81 -26.02Z",
+];
+
 const root = document.getElementById("root")!;
-const app = new App({ name: "LuxAlgo Vela Backtest Card", version: "1.0.0" });
+const app = new App(
+  { name: "LuxAlgo Vela Backtest Card", version: "1.1.0" },
+  { availableDisplayModes: ["inline", "fullscreen"] },
+);
+
+let activeCleanup: (() => void) | null = null;
+let lastRenderedResult: Parameters<typeof renderResult>[0] | null = null;
 
 function applyTheme(theme: string | undefined) {
   document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+  if (lastRenderedResult) renderResult(lastRenderedResult);
+}
+
+function applyDisplayMode(mode: string | undefined) {
+  if (mode === "inline" || mode === "fullscreen" || mode === "pip") {
+    document.documentElement.dataset.displayMode = mode;
+  }
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -122,34 +144,27 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return node;
 }
 
+function velaMarkSvg(): SVGSVGElement {
+  const svg = svgEl("svg", { viewBox: "0 -142 161.66 148", "aria-hidden": "true" });
+  const g = svgEl("g", { fill: "currentColor" });
+  for (const d of VELA_V_PATHS) g.append(svgEl("path", { d }));
+  svg.append(g);
+  return svg;
+}
+
 function velaMark(): HTMLElement {
-  const wrap = el("div", "brand-mark");
-  const svg = svgEl("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", "aria-hidden": "true" });
-  const defs = svgEl("defs");
-  const grad = svgEl("linearGradient", { id: "velaGrad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
-  grad.append(
-    svgEl("stop", { offset: "0%", "stop-color": "#818cf8" }),
-    svgEl("stop", { offset: "100%", "stop-color": "#3b82f6" }),
-  );
-  defs.append(grad);
-  svg.append(
-    defs,
-    svgEl("path", {
-      d: "M3 4.5L10 16.5L17 4.5H13.4L10 10.6L6.6 4.5H3Z",
-      fill: "url(#velaGrad)",
-    }),
-  );
-  wrap.append(svg);
+  const wrap = el("span", "vela-mark");
+  wrap.append(velaMarkSvg());
   return wrap;
 }
 
-function arrowIcon(): SVGSVGElement {
-  const svg = svgEl("svg", { width: 13, height: 13, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" });
+function externalIcon(): SVGSVGElement {
+  const svg = svgEl("svg", { width: 12, height: 12, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" });
   svg.append(
     svgEl("path", {
-      d: "M3.5 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12",
+      d: "M6.5 3.5H3.5A1.5 1.5 0 0 0 2 5v7.5A1.5 1.5 0 0 0 3.5 14H11a1.5 1.5 0 0 0 1.5-1.5v-3M9.5 2H14m0 0v4.5M14 2L7.5 8.5",
       stroke: "currentColor",
-      "stroke-width": "1.6",
+      "stroke-width": "1.5",
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
     }),
@@ -190,8 +205,19 @@ function fmtMoney(n: number | undefined | null, signed = true): string {
   if (n === undefined || n === null || !Number.isFinite(n)) return "—";
   const sign = n < 0 ? "-" : signed && n > 0 ? "+" : "";
   const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 100_000) return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
   const digits = abs >= 1000 ? 0 : 2;
   return `${sign}$${abs.toLocaleString("en-US", { maximumFractionDigits: digits })}`;
+}
+
+function fmtCompactMoney(n: number | undefined | null, signed = true): string {
+  if (n === undefined || n === null || !Number.isFinite(n)) return "—";
+  const sign = n < 0 ? "-" : signed && n > 0 ? "+" : "";
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 10_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return fmtMoney(n, signed);
 }
 
 function fmtPct(n: number | undefined | null, signed = false, digits = 1): string {
@@ -210,16 +236,64 @@ function fmtInt(n: number | undefined | null): string {
   return Math.round(n).toLocaleString("en-US");
 }
 
-function buildEquityCurveSvg(
-  isCurveRaw: number[] | undefined,
-  oosCurveRaw: number[] | undefined,
-): { svg: SVGSVGElement; finalPct: number; hasOos: boolean } | null {
-  const isPoints = (isCurveRaw ?? []).filter((v) => Number.isFinite(v));
-  const oosRaw = (oosCurveRaw ?? []).filter((v) => Number.isFinite(v));
+function fmtDateShort(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function fmtDateRange(fromIso: string | undefined, toIso: string | undefined): string {
+  const a = fromIso?.slice(0, 10);
+  const b = toIso?.slice(0, 10);
+  if (a && b) return `${a} – ${b}`;
+  return a || b || "";
+}
+
+function cssVar(name: string, fallback: string): string {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+function clearView() {
+  if (activeCleanup) {
+    activeCleanup();
+    activeCleanup = null;
+  }
+  root.replaceChildren();
+}
+
+function buildFooter(scriptId?: string | null): HTMLElement {
+  const footer = el("footer", "footer");
+  footer.append(el("span", undefined, "Historical simulation under stated assumptions, not trading advice."));
+  const right = el("span", "footer-brand");
+  right.append(velaMarkSvg(), document.createTextNode(scriptId ? `Vela by LuxAlgo · ${scriptId.slice(0, 10)}` : "Vela by LuxAlgo"));
+  footer.append(right);
+  return footer;
+}
+
+/* ── Interactive HiDPI Canvas Equity Curve ────────────────────────────────── */
+
+type CurveMountOptions = {
+  isCurveRaw: number[] | undefined;
+  oosCurveRaw: number[] | undefined;
+  initialCapital: number;
+  startDate?: string;
+  endDate?: string;
+  oosStartDate?: string;
+  onHover?: (info: { index: number; total: number; pct: number; equity: number; ddFromPeak: number; phase: "IS" | "OOS" } | null) => void;
+};
+
+function mountEquityCanvas(
+  wrap: HTMLElement,
+  tooltip: HTMLElement,
+  opts: CurveMountOptions,
+): { cleanup: () => void; finalPct: number; peakPct: number; troughPct: number; hasOos: boolean } | null {
+  const isPoints = (opts.isCurveRaw ?? []).filter((v) => Number.isFinite(v));
+  const oosRaw = (opts.oosCurveRaw ?? []).filter((v) => Number.isFinite(v));
   if (isPoints.length < 2) return null;
 
   const endIs = isPoints[isPoints.length - 1]!;
-  // If OOS starts near 0%, chain it onto the end of IS so the equity curve flows continuously across the split.
   const hasOos = oosRaw.length >= 2;
   const oosPoints = hasOos
     ? Math.abs(oosRaw[0]!) < 0.05
@@ -227,473 +301,821 @@ function buildEquityCurveSvg(
       : oosRaw
     : [];
 
-  // Combine without duplicating the seam point if chained.
-  const combined = hasOos ? [...isPoints, ...oosPoints.slice(1)] : isPoints;
-  const totalCount = combined.length;
+  const points = hasOos ? [...isPoints, ...oosPoints.slice(1)] : isPoints;
   const splitIndex = isPoints.length - 1;
-  const finalPct = combined[combined.length - 1]!;
+  const finalPct = points[points.length - 1]!;
+  const peakPct = Math.max(0, ...points);
+  const troughPct = Math.min(0, ...points);
 
-  const W = 600;
-  const H = 128;
-  const padL = 6;
-  const padR = 54;
-  const padT = 16;
-  const padB = 10;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-
-  let minV = Math.min(0, ...combined);
-  let maxV = Math.max(0, ...combined);
-  if (maxV - minV < 0.5) {
-    maxV += 1;
-    minV -= 1;
-  }
-  const margin = (maxV - minV) * 0.1;
-  minV -= margin;
-  maxV += margin;
-
-  const xOf = (idx: number) => padL + (totalCount <= 1 ? 0 : (idx / (totalCount - 1)) * plotW);
-  const yOf = (val: number) => padT + ((maxV - val) / (maxV - minV)) * plotH;
-
-  const positive = finalPct >= 0;
-  const strokeColor = positive ? "var(--pos)" : "var(--neg)";
-  const gradId = `eqGrad_${positive ? "pos" : "neg"}`;
-
-  const svg = svgEl("svg", {
-    class: "curve-svg",
-    viewBox: `0 0 ${W} ${H}`,
-    preserveAspectRatio: "none",
-    role: "img",
-    "aria-label": `Normalized equity curve ending at ${fmtPct(finalPct, true)}`,
-  });
-
-  const defs = svgEl("defs");
-  const grad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
-  grad.append(
-    svgEl("stop", { offset: "0%", "stop-color": positive ? "#22c55e" : "#ef4444", "stop-opacity": "0.28" }),
-    svgEl("stop", { offset: "100%", "stop-color": positive ? "#22c55e" : "#ef4444", "stop-opacity": "0.0" }),
-  );
-  defs.append(grad);
-  svg.append(defs);
-
-  // Shaded OOS region
-  if (hasOos) {
-    const splitX = xOf(splitIndex);
-    svg.append(
-      svgEl("rect", {
-        x: splitX.toFixed(1),
-        y: padT,
-        width: Math.max(0, padL + plotW - splitX).toFixed(1),
-        height: plotH,
-        fill: "var(--oos-fill)",
-        rx: 4,
-      }),
-    );
+  // Running peak per point for accurate hover drawdown-from-peak readout
+  const ddAt: number[] = [];
+  let runPeak = 0;
+  for (const v of points) {
+    if (v > runPeak) runPeak = v;
+    const peakEq = 1 + runPeak / 100;
+    const curEq = 1 + v / 100;
+    ddAt.push(peakEq > 0 ? ((curEq - peakEq) / peakEq) * 100 : 0);
   }
 
-  // Horizontal gridlines (0 always; top/bottom only when spaced far enough from 0 to avoid overlapping labels)
-  const zeroY = yOf(0);
-  const candidateTicks = [maxV - margin * 0.5, 0, minV + margin * 0.5];
-  const ticks = candidateTicks.filter((tVal) => Math.abs(tVal) < 1e-6 || Math.abs(yOf(tVal) - zeroY) >= 18);
-  for (const tVal of ticks) {
-    const y = yOf(tVal);
-    const isZero = Math.abs(tVal) < 1e-6;
-    svg.append(
-      svgEl("line", {
-        x1: padL,
-        x2: padL + plotW,
-        y1: y.toFixed(1),
-        y2: y.toFixed(1),
-        stroke: isZero ? "var(--zero-line)" : "var(--grid-line)",
-        "stroke-width": isZero ? 1.1 : 1,
-        ...(isZero ? { "stroke-dasharray": "4 4" } : {}),
-      }),
-    );
-    const label = svgEl("text", {
-      x: padL + plotW + 7,
-      y: (y + 3.5).toFixed(1),
-      fill: isZero ? "var(--muted)" : "var(--subtle)",
-      "font-size": 10,
-      "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-    });
-    label.textContent = fmtPct(tVal, true, Math.abs(tVal) >= 10 ? 0 : 1);
-    svg.append(label);
-  }
+  const canvas = el("canvas", "curve-canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", `Normalized equity curve ending at ${fmtPct(finalPct, true)}`);
+  wrap.prepend(canvas);
 
-  // Build path helper
-  const linePath = (startIdx: number, endIdx: number): string => {
-    const parts: string[] = [];
-    for (let i = startIdx; i <= endIdx; i++) {
-      parts.push(`${i === startIdx ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(combined[i]!).toFixed(1)}`);
+  let hoverIdx: number | null = null;
+  let lastLayout = { padL: 16, padR: 64, padT: 16, padB: 24, w: 600, h: 220 };
+
+  const computeRange = () => {
+    let minV = Math.min(0, ...points);
+    let maxV = Math.max(0, ...points);
+    if (maxV - minV < 0.5) {
+      maxV += 1;
+      minV -= 1;
     }
-    return parts.join(" ");
+    const pad = (maxV - minV) * 0.12;
+    return { minV: minV - pad, maxV: maxV + pad };
   };
 
-  // Area fill under whole curve to baseline (bottom of plot or zero line)
-  const fullLine = linePath(0, totalCount - 1);
-  const areaD = `${fullLine} L${xOf(totalCount - 1).toFixed(1)},${zeroY.toFixed(1)} L${xOf(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
-  svg.append(svgEl("path", { d: areaD, fill: `url(#${gradId})` }));
+  const draw = () => {
+    const rect = wrap.getBoundingClientRect();
+    const w = Math.max(240, Math.floor(rect.width));
+    const h = Math.max(150, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  // IS stroke
-  svg.append(
-    svgEl("path", {
-      d: linePath(0, splitIndex),
-      fill: "none",
-      stroke: strokeColor,
-      "stroke-width": 2.1,
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-    }),
-  );
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
 
-  // OOS stroke + IS/OOS divider
-  if (hasOos) {
-    const splitX = xOf(splitIndex);
-    svg.append(
-      svgEl("line", {
-        x1: splitX.toFixed(1),
-        x2: splitX.toFixed(1),
-        y1: padT - 4,
-        y2: padT + plotH,
-        stroke: "var(--oos-stroke)",
-        "stroke-width": 1.2,
-        "stroke-dasharray": "3 3",
-      }),
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 16;
+    const padR = 64;
+    const padT = 14;
+    const padB = 24;
+    const plotW = Math.max(60, w - padL - padR);
+    const plotH = Math.max(60, h - padT - padB);
+    lastLayout = { padL, padR, padT, padB, w, h };
+
+    const { minV, maxV } = computeRange();
+    const xOf = (i: number) => padL + (points.length <= 1 ? 0 : (i / (points.length - 1)) * plotW);
+    const yOf = (v: number) => padT + ((maxV - v) / (maxV - minV)) * plotH;
+    const zeroY = Math.min(padT + plotH, Math.max(padT, yOf(0)));
+
+    const cPos = cssVar("--pos", "#22c55e");
+    const cNeg = cssVar("--neg", "#ef4444");
+    const cGrid = cssVar("--grid", "rgba(255,255,255,0.06)");
+    const cZero = cssVar("--zero", "rgba(148,163,184,0.34)");
+    const cMuted = cssVar("--muted", "#8b93a7");
+    const cSubtle = cssVar("--subtle", "#5f677a");
+    const cSurface2 = cssVar("--surface-2", "#161a23");
+    const cFg = cssVar("--fg", "#eef1f6");
+    const cOosTint = cssVar("--oos-tint", "rgba(59,130,246,0.09)");
+    const cOosLine = cssVar("--oos-line", "rgba(96,165,250,0.55)");
+    const cCross = cssVar("--crosshair", "rgba(238,241,246,0.28)");
+    const cBg = cssVar("--bg", "#0c0e12");
+
+    // 1. Held-out OOS shaded region
+    if (hasOos) {
+      const splitX = xOf(splitIndex);
+      ctx.fillStyle = cOosTint;
+      ctx.fillRect(splitX, padT, Math.max(0, padL + plotW - splitX), plotH);
+      ctx.save();
+      ctx.strokeStyle = cOosLine;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(splitX) + 0.5, padT);
+      ctx.lineTo(Math.round(splitX) + 0.5, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif';
+      ctx.fillStyle = cOosLine;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("HELD-OUT OOS", splitX + 7, padT + 5);
+    }
+
+    // 2. Horizontal gridlines & crisp 1:1 right-aligned Y-axis labels
+    const tickCount = plotH >= 220 ? 5 : 3;
+    const rawTicks: number[] = [0];
+    for (let i = 0; i < tickCount; i++) {
+      const val = maxV - ((maxV - minV) * (i + 0.5)) / tickCount;
+      if (Math.abs(yOf(val) - zeroY) >= 22) rawTicks.push(val);
+    }
+    rawTicks.sort((a, b) => b - a);
+
+    // Filter ticks so no two labels ever collide vertically
+    const ticks: number[] = [];
+    for (const tv of rawTicks) {
+      const ty = yOf(tv);
+      if (ticks.every((existing) => Math.abs(yOf(existing) - ty) >= 20)) {
+        ticks.push(tv);
+      }
+    }
+
+    const endX = xOf(points.length - 1);
+    const endY = yOf(finalPct);
+    const hoverY = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < points.length ? yOf(points[hoverIdx]!) : null;
+    const tagH = 18;
+    const clampTagY = (rawY: number) => Math.min(padT + plotH - tagH / 2, Math.max(padT + tagH / 2, rawY));
+    const endTagY = clampTagY(endY);
+    const hoverTagY = hoverY !== null ? clampTagY(hoverY) : null;
+
+    ctx.font = '500 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textBaseline = "middle";
+    for (const tv of ticks) {
+      const y = Math.round(yOf(tv)) + 0.5;
+      const isZero = Math.abs(tv) < 1e-6;
+      ctx.save();
+      ctx.strokeStyle = isZero ? cZero : cGrid;
+      ctx.lineWidth = 1;
+      if (isZero) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+      ctx.restore();
+
+      const collidesWithEnd = Math.abs(y - endTagY) < 17;
+      const collidesWithHover = hoverTagY !== null && Math.abs(y - hoverTagY) < 17;
+      if (!collidesWithEnd && !collidesWithHover) {
+        ctx.fillStyle = isZero ? cMuted : cSubtle;
+        ctx.textAlign = "right";
+        ctx.fillText(fmtPct(tv, tv > 0.05), w - 10, y);
+      }
+    }
+
+    // Right price-scale divider hairline
+    ctx.strokeStyle = cGrid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(padL + plotW) + 0.5, padT);
+    ctx.lineTo(Math.round(padL + plotW) + 0.5, padT + plotH);
+    ctx.stroke();
+
+    // 3. Split positive (above 0%) & negative (below 0%) area fills + strokes (Vela NetProfitChart style)
+    const traceCurve = () => {
+      ctx.beginPath();
+      points.forEach((v, i) => {
+        const x = xOf(i);
+        const y = yOf(v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+    };
+
+    // Positive fill clipped above zeroY
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, Math.max(0, zeroY - padT));
+    ctx.clip();
+    const posGrad = ctx.createLinearGradient(0, padT, 0, zeroY);
+    posGrad.addColorStop(0, "rgba(34, 197, 94, 0.24)");
+    posGrad.addColorStop(1, "rgba(34, 197, 94, 0.02)");
+    traceCurve();
+    ctx.lineTo(xOf(points.length - 1), zeroY);
+    ctx.lineTo(xOf(0), zeroY);
+    ctx.closePath();
+    ctx.fillStyle = posGrad;
+    ctx.fill();
+    traceCurve();
+    ctx.strokeStyle = cPos;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+
+    // Negative fill clipped below zeroY
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, zeroY, plotW, Math.max(0, padT + plotH - zeroY));
+    ctx.clip();
+    const negGrad = ctx.createLinearGradient(0, zeroY, 0, padT + plotH);
+    negGrad.addColorStop(0, "rgba(239, 68, 68, 0.03)");
+    negGrad.addColorStop(1, "rgba(239, 68, 68, 0.24)");
+    traceCurve();
+    ctx.lineTo(xOf(points.length - 1), zeroY);
+    ctx.lineTo(xOf(0), zeroY);
+    ctx.closePath();
+    ctx.fillStyle = negGrad;
+    ctx.fill();
+    traceCurve();
+    ctx.strokeStyle = cNeg;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Right-axis active final-value tag (Vela price-scale style)
+    const endColor = finalPct >= 0 ? cPos : cNeg;
+    const tagText = fmtPct(finalPct, true);
+    ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const tagW = Math.max(50, ctx.measureText(tagText).width + 12);
+    const tagX = padL + plotW + 4;
+    const tagY = endTagY;
+
+    ctx.fillStyle = endColor;
+    ctx.beginPath();
+    ctx.roundRect(tagX, tagY - tagH / 2, Math.min(tagW, w - tagX - 4), tagH, 4);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tagText, tagX + Math.min(tagW, w - tagX - 4) / 2, tagY);
+
+    // Terminal marker dot
+    ctx.beginPath();
+    ctx.arc(endX, endY, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = endColor;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = cBg;
+    ctx.stroke();
+
+    // 5. Bottom X-axis date anchors
+    const axisY = padT + plotH + 14;
+    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif';
+    ctx.fillStyle = cSubtle;
+    ctx.textBaseline = "middle";
+    if (opts.startDate) {
+      ctx.textAlign = "left";
+      ctx.fillText(fmtDateShort(opts.startDate), padL, axisY);
+    }
+    if (hasOos && opts.oosStartDate) {
+      ctx.textAlign = "center";
+      ctx.fillText(fmtDateShort(opts.oosStartDate), xOf(splitIndex), axisY);
+    }
+    if (opts.endDate) {
+      ctx.textAlign = "right";
+      ctx.fillText(fmtDateShort(opts.endDate), padL + plotW, axisY);
+    }
+
+    // 6. Interactive crosshair overlay when hovering
+    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < points.length) {
+      const hv = points[hoverIdx]!;
+      const hx = xOf(hoverIdx);
+      const hy = yOf(hv);
+      const hColor = hv >= 0 ? cPos : cNeg;
+
+      ctx.save();
+      ctx.strokeStyle = cCross;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(hx) + 0.5, padT);
+      ctx.lineTo(Math.round(hx) + 0.5, padT + plotH);
+      ctx.moveTo(padL, Math.round(hy) + 0.5);
+      ctx.lineTo(padL + plotW, Math.round(hy) + 0.5);
+      ctx.stroke();
+      ctx.restore();
+
+      // Highlighted cursor Y-axis pill
+      const hTag = fmtPct(hv, true);
+      const hTagY = Math.min(padT + plotH - tagH / 2, Math.max(padT + tagH / 2, hy));
+      ctx.fillStyle = cSurface2;
+      ctx.strokeStyle = cCross;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tagX, hTagY - tagH / 2, Math.min(tagW, w - tagX - 4), tagH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = cFg;
+      ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(hTag, tagX + Math.min(tagW, w - tagX - 4) / 2, hTagY);
+
+      // Glowing snapped ring dot
+      ctx.beginPath();
+      ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = hv >= 0 ? "rgba(34, 197, 94, 0.22)" : "rgba(239, 68, 68, 0.22)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+      ctx.fillStyle = hColor;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = cBg;
+      ctx.stroke();
+    }
+  };
+
+  const updateTooltip = (clientX: number) => {
+    const rect = wrap.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const plotW = Math.max(1, lastLayout.w - lastLayout.padL - lastLayout.padR);
+    const ratio = Math.min(1, Math.max(0, (relX - lastLayout.padL) / plotW));
+    const idx = Math.round(ratio * (points.length - 1));
+    hoverIdx = idx;
+    draw();
+
+    const pct = points[idx]!;
+    const equity = opts.initialCapital * (1 + pct / 100);
+    const ddFromPeak = ddAt[idx] ?? 0;
+    const phase: "IS" | "OOS" = hasOos && idx > splitIndex ? "OOS" : "IS";
+
+    tooltip.replaceChildren();
+    const head = el("div", "tip-head");
+    head.append(
+      el("span", undefined, idx === 0 ? "Start" : idx === points.length - 1 ? "Final" : `Point ${idx}/${points.length - 1}`),
+      el("span", undefined, phase === "OOS" ? "Held-Out OOS" : "In-Sample"),
     );
-    const isTag = svgEl("text", {
-      x: (splitX - 6).toFixed(1),
-      y: padT - 6,
-      "text-anchor": "end",
-      fill: "var(--subtle)",
-      "font-size": 9.5,
-      "font-weight": 700,
-      "letter-spacing": "0.06em",
-    });
-    isTag.textContent = "IN-SAMPLE";
-    const oosTag = svgEl("text", {
-      x: (splitX + 6).toFixed(1),
-      y: padT - 6,
-      "text-anchor": "start",
-      fill: "#818cf8",
-      "font-size": 9.5,
-      "font-weight": 700,
-      "letter-spacing": "0.06em",
-    });
-    oosTag.textContent = "OOS";
-    svg.append(isTag, oosTag);
-
-    svg.append(
-      svgEl("path", {
-        d: linePath(splitIndex, totalCount - 1),
-        fill: "none",
-        stroke: "#818cf8",
-        "stroke-width": 2.2,
-        "stroke-linecap": "round",
-        "stroke-linejoin": "round",
-      }),
+    const main = el("div", `tip-main ${pct >= 0 ? "tone-pos" : "tone-neg"}`, fmtPct(pct, true, 2));
+    const sub = el(
+      "div",
+      "tip-sub",
+      `Equity ${fmtMoney(equity, false)}${ddFromPeak < -0.05 ? ` · DD ${fmtPct(ddFromPeak, false, 1)}` : ""}`,
     );
-  }
+    tooltip.append(head, main, sub);
+    tooltip.hidden = false;
 
-  // Terminal highlight dot
-  const endX = xOf(totalCount - 1);
-  const endY = yOf(finalPct);
-  const dotColor = hasOos ? "#818cf8" : strokeColor;
-  svg.append(
-    svgEl("circle", { cx: endX.toFixed(1), cy: endY.toFixed(1), r: 5.5, fill: dotColor, opacity: 0.24 }),
-    svgEl("circle", { cx: endX.toFixed(1), cy: endY.toFixed(1), r: 3, fill: dotColor }),
-  );
+    const tipX = lastLayout.padL + ratio * plotW;
+    const placeLeft = tipX > lastLayout.w - 210;
+    tooltip.style.left = placeLeft ? `${Math.max(12, tipX - 168)}px` : `${Math.min(lastLayout.w - 170, tipX + 14)}px`;
 
-  return { svg, finalPct, hasOos };
+    opts.onHover?.({ index: idx, total: points.length - 1, pct, equity, ddFromPeak, phase });
+  };
+
+  const onMove = (ev: PointerEvent) => updateTooltip(ev.clientX);
+  const onLeave = () => {
+    hoverIdx = null;
+    tooltip.hidden = true;
+    draw();
+    opts.onHover?.(null);
+  };
+
+  wrap.addEventListener("pointermove", onMove);
+  wrap.addEventListener("pointerdown", onMove);
+  wrap.addEventListener("pointerleave", onLeave);
+
+  const ro = new ResizeObserver(() => draw());
+  ro.observe(wrap);
+  requestAnimationFrame(draw);
+
+  return {
+    cleanup: () => {
+      ro.disconnect();
+      wrap.removeEventListener("pointermove", onMove);
+      wrap.removeEventListener("pointerdown", onMove);
+      wrap.removeEventListener("pointerleave", onLeave);
+    },
+    finalPct,
+    peakPct,
+    troughPct,
+    hasOos,
+  };
 }
+
+/* ── View Renderers ───────────────────────────────────────────────────────── */
 
 function renderLoading(args?: Record<string, unknown>) {
-  root.replaceChildren();
+  clearView();
   const sym = typeof args?.symbol === "string" ? args.symbol.toUpperCase() : "";
-  const tf = args?.timeframe !== undefined ? formatTimeframeShort(args.timeframe as string | number) : "";
-  const isBacktest = Boolean(sym || args?.out_of_sample_pct !== undefined);
-  const name = typeof args?.name === "string" && args.name.trim() ? args.name.trim() : isBacktest ? "Running Vela Backtest" : "Saving Pine Script® to Vela";
+  const tf = args?.timeframe !== undefined ? formatTimeframeShort(args.timeframe as number | string) : "";
+  const label = [sym, tf].filter(Boolean).join(" · ");
 
-  const header = el("div", "header");
-  const titleWrap = el("div", "title-wrap");
-  titleWrap.append(velaMark());
-  const col = el("div", "title-col");
-  const row = el("div", "title-row");
-  row.append(el("h1", "title", name));
-  if (sym) row.append(el("span", "market-pill", [sym, tf].filter(Boolean).join(" · ")));
-  col.append(row, el("span", "subtitle", isBacktest ? "Executing strategy in Vela sandbox…" : "Linting and saving to My Scripts…"));
-  titleWrap.append(col);
-  header.append(titleWrap);
-  root.append(header);
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  const line = el("div", "title-line");
+  line.append(el("h1", "title", label ? `Backtesting ${label}` : "Running Vela Backtest"));
+  if (label) line.append(el("span", "ticker-tag", label));
+  block.append(line, el("span", "subline", "Running Pine Script® in isolated LuxAlgo sandbox"));
+  left.append(block);
+  topbar.append(left, el("span", "status-pill", "Running"));
+  root.append(topbar);
 
-  if (isBacktest) {
-    const well = el("div", "chart-well");
-    const chartSkel = el("div", "skel");
-    chartSkel.style.height = "158px";
-    well.append(chartSkel);
-    root.append(well);
-
-    const grid = el("div", "kpi-grid");
-    for (let i = 0; i < 6; i++) {
-      const kpi = el("div", "kpi");
-      const a = el("div", "skel");
-      a.style.height = "11px";
-      a.style.width = "55%";
-      const b = el("div", "skel");
-      b.style.height = "20px";
-      b.style.width = "75%";
-      b.style.marginTop = "4px";
-      kpi.append(a, b);
-      grid.append(kpi);
-    }
-    root.append(grid);
-  } else {
-    const body = el("div", "save-body");
-    const line1 = el("div", "skel");
-    line1.style.height = "16px";
-    line1.style.width = "65%";
-    const line2 = el("div", "skel");
-    line2.style.height = "44px";
-    body.append(line1, line2);
-    root.append(body);
+  const strip = el("div", "kpi-strip");
+  for (let i = 0; i < 6; i++) {
+    const cell = el("div", "kpi-cell");
+    const s1 = el("div", "skel");
+    s1.style.height = "10px";
+    s1.style.width = "54%";
+    const s2 = el("div", "skel");
+    s2.style.height = "20px";
+    s2.style.width = "72%";
+    s2.style.marginTop = "4px";
+    cell.append(s1, s2);
+    strip.append(cell);
   }
+  root.append(strip);
+
+  const stage = el("div", "chart-stage");
+  stage.style.padding = "16px";
+  const chartSkel = el("div", "skel");
+  chartSkel.style.flex = "1";
+  chartSkel.style.minHeight = "180px";
+  stage.append(chartSkel);
+  root.append(stage, buildFooter());
 }
 
-function renderPaywall(data: CardPayload, text?: string) {
-  root.replaceChildren();
-  const isLimit = data.error_code === "usage_limit_reached";
-  const box = el("div", "paywall");
-  const head = el("div", "paywall-head");
-  head.append(velaMark());
-  const col = el("div", "title-col");
-  col.append(
-    el("h1", "paywall-title", isLimit ? "Quant Usage Limit Reached" : "Out of Quant Usage"),
-    el("span", "subtitle", data.window ? `${data.window === "session" ? "Session" : "Weekly"} quota reached` : "Quant plan usage"),
+function renderPaywall(data: CardPayload, fallbackText?: string) {
+  clearView();
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(
+    el("h1", "title", data.error_code === "usage_limit_reached" ? "Quant Usage Limit Reached" : "Out of Quant Usage"),
+    el("span", "subline", "Vela by LuxAlgo"),
   );
-  head.append(col);
+  left.append(block);
+  topbar.append(left, el("span", "status-pill warn", "Usage Limit"));
+  root.append(topbar);
 
-  const resetText = data.resets_at ? ` Resets ${new Date(data.resets_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}.` : "";
+  const body = el("div", "content-body");
+  const box = el("div", "paywall-box");
+  const head = el("div", "paywall-head");
+  head.append(
+    el(
+      "h2",
+      "paywall-title",
+      data.error_code === "usage_limit_reached"
+        ? `You reached your ${data.window === "session" ? "session" : "weekly"} Quant usage limit`
+        : "Your Quant usage balance is depleted",
+    ),
+  );
   const desc = el(
     "p",
     "paywall-desc",
-    text && !/USAGE_LIMIT_REACHED/.test(text)
-      ? text
-      : `You have reached your included Quant usage on your LuxAlgo plan.${resetText} Add extra usage or upgrade your plan to keep running backtests and saving scripts.`,
+    fallbackText ||
+      "Add extra usage or turn on auto-reload to keep backtesting, saving scripts, and controlling Vela without interruption, or upgrade your plan for higher limits.",
   );
 
   const actions = el("div", "actions");
-  const usageBtn = el("button", "btn btn-primary", "Add Extra Usage");
-  usageBtn.type = "button";
-  usageBtn.append(arrowIcon());
-  usageBtn.addEventListener("click", () => void openExternal(data.usage_url || USAGE_URL));
+  const extraBtn = el("button", "btn btn-primary", "Add Extra Usage");
+  extraBtn.type = "button";
+  extraBtn.append(externalIcon());
+  extraBtn.addEventListener("click", () => void openExternal(data.usage_url || USAGE_URL));
 
   const upgradeBtn = el("button", "btn", "Upgrade Plan");
   upgradeBtn.type = "button";
-  upgradeBtn.append(arrowIcon());
   upgradeBtn.addEventListener("click", () => void openExternal(data.upgrade_url || UPGRADE_URL));
 
-  actions.append(usageBtn, upgradeBtn);
+  actions.append(extraBtn, upgradeBtn);
   box.append(head, desc, actions);
-  root.append(box);
+  body.append(box);
+  root.append(body, buildFooter());
 }
 
 function renderError(message: string) {
-  root.replaceChildren();
-  const box = el("div", "save-body");
+  clearView();
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(el("h1", "title", "Vela Backtest"), el("span", "subline", "Request did not complete"));
+  left.append(block);
+  topbar.append(left, el("span", "status-pill neg", "Error"));
+  root.append(topbar);
+
+  const body = el("div", "content-body");
+  const box = el("div", "paywall-box");
   box.style.borderColor = "var(--neg-border)";
-  const title = el("h1", "title", "Action Could Not Complete");
-  const desc = el("p", "paywall-desc", message || "An unexpected error occurred.");
-  box.append(title, desc);
-  root.append(box);
+  box.append(el("h2", "paywall-title", "Could not complete backtest"), el("p", "paywall-desc", message));
+  body.append(box);
+  root.append(body, buildFooter());
 }
 
 function renderBacktest(data: CardPayload) {
-  root.replaceChildren();
-  const market = data.market ?? {};
-  const isWin = data.in_sample!;
-  const isBt = isWin.backtest ?? {};
-  const isMetrics = isWin.metrics ?? {};
+  clearView();
+
+  const isWin = data.in_sample;
   const oosWin = data.out_of_sample ?? null;
+  const isBt = isWin?.backtest ?? {};
+  const isMetrics = isWin?.metrics ?? {};
   const oosBt = oosWin?.backtest ?? null;
   const oosMetrics = oosWin?.metrics ?? null;
+  const market = data.market ?? {};
 
-  const ticker = market.resolved_ticker || market.symbol || "Strategy";
-  const tfShort = formatTimeframeShort(market.timeframe);
-  const src = market.source ? market.source.toUpperCase() : "";
-  const titleText = data.script_name || `${ticker} Strategy`;
+  const initCap = typeof isBt.initial_capital === "number" && isBt.initial_capital > 0 ? isBt.initial_capital : 100_000;
+  const netProfit = isBt.net_profit;
+  const finalEquity = typeof netProfit === "number" ? initCap + netProfit : null;
+  const isReturnPct = typeof netProfit === "number" ? (netProfit / initCap) * 100 : null;
+  const ticker = market.resolved_ticker || market.symbol || data.symbol || "Strategy";
+  const tfLabel = formatTimeframeShort(market.timeframe ?? data.timeframe);
+  const sourceLabel = market.source ? market.source.toUpperCase() : "";
+  const marketPillText = [ticker, tfLabel, sourceLabel].filter(Boolean).join(" · ");
+  const titleText = data.script_name || data.name || `${ticker} Strategy`;
 
-  // Header
-  const header = el("div", "header");
-  const titleWrap = el("div", "title-wrap");
-  titleWrap.append(velaMark());
-  const titleCol = el("div", "title-col");
-  const titleRow = el("div", "title-row");
-  const h1 = el("h1", "title", titleText);
-  h1.title = titleText;
-  titleRow.append(h1);
-  const pillParts = [ticker, tfShort, src].filter(Boolean);
-  if (pillParts.length) titleRow.append(el("span", "market-pill", pillParts.join(" · ")));
-
-  const fromDate = isBt.from?.slice(0, 10) ?? "";
-  const toDate = (oosBt?.to ?? isBt.to)?.slice(0, 10) ?? "";
+  const rangeStart = isBt.from;
+  const rangeEnd = oosBt?.to || isBt.to;
   const totalBars = (isBt.bars ?? 0) + (oosBt?.bars ?? 0);
   const subParts = [
-    fromDate && toDate ? `${fromDate} → ${toDate}` : "",
-    totalBars ? `${fmtInt(totalBars)} bars` : "",
+    fmtDateRange(rangeStart, rangeEnd),
+    totalBars > 0 ? `${fmtInt(totalBars)} bars` : "",
     market.session ? `${market.session} hours` : "",
   ].filter(Boolean);
-  titleCol.append(titleRow);
-  if (subParts.length) titleCol.append(el("span", "subtitle", subParts.join(" · ")));
-  titleWrap.append(titleCol);
 
-  const badges = el("div", "badges");
+  // 1. Terminal Top Bar
+  const topbar = el("header", "topbar");
+  const topLeft = el("div", "topbar-left");
+  topLeft.append(velaMark());
+
+  const titleBlock = el("div", "title-block");
+  const titleLine = el("div", "title-line");
+  const h1 = el("h1", "title", titleText);
+  h1.title = titleText;
+  titleLine.append(h1);
+  if (marketPillText) titleLine.append(el("span", "ticker-tag", marketPillText));
+  titleBlock.append(titleLine);
+  if (subParts.length > 0) titleBlock.append(el("span", "subline", subParts.join(" · ")));
+  topLeft.append(titleBlock);
+
+  const topRight = el("div", "topbar-right");
   if (data.on_chart === "added" || data.on_chart === "updated") {
-    const livePill = el("span", "pill pill-pos");
-    livePill.append(el("span", "live-dot"), document.createTextNode("Live on Chart"));
-    badges.append(livePill);
+    const live = el("span", "status-pill pos");
+    live.append(el("span", "live-dot"), document.createTextNode("Live on Chart"));
+    topRight.append(live);
   } else if (data.on_chart === "queued") {
-    badges.append(el("span", "pill pill-warn", "Queued for Chart"));
+    topRight.append(el("span", "status-pill warn", "Queued for Chart"));
+  } else if (data.saved || data.script_id) {
+    topRight.append(el("span", "status-pill", "Saved to Vela"));
   }
-  if (data.saved || data.script_id) {
-    badges.append(el("span", "pill pill-accent", "Saved to Vela ✓"));
+  if (data.chart_url) {
+    const cta = el("button", "btn btn-primary", "Open on Vela Chart");
+    cta.type = "button";
+    cta.append(externalIcon());
+    cta.addEventListener("click", () => void openExternal(data.chart_url!));
+    topRight.append(cta);
   }
-  header.append(titleWrap, badges);
-  root.append(header);
+  topbar.append(topLeft, topRight);
+  root.append(topbar);
 
-  // Equity curve well
-  const curve = buildEquityCurveSvg(isWin.equity_curve_pct, oosWin?.equity_curve_pct);
-  const netProfit = isBt.net_profit;
-  const initCap = isBt.initial_capital;
-  const isReturnPct =
-    typeof netProfit === "number" && typeof initCap === "number" && initCap > 0 ? (netProfit / initCap) * 100 : null;
-  const headlinePct = curve ? curve.finalPct : isReturnPct;
-
-  const well = el("div", "chart-well");
-  const chartTop = el("div", "chart-top");
-  const chartMeta = el("div", "chart-meta");
-  chartMeta.append(el("span", undefined, "Normalized Equity (%)"));
-  if (curve?.hasOos) {
-    const isLegend = el("span", "legend-chip");
-    const sw1 = el("span", "legend-swatch");
-    sw1.style.background = curve.finalPct >= 0 ? "var(--pos)" : "var(--neg)";
-    isLegend.append(sw1, document.createTextNode("IS"));
-    const oosLegend = el("span", "legend-chip");
-    const sw2 = el("span", "legend-swatch");
-    sw2.style.background = "#818cf8";
-    oosLegend.append(sw2, document.createTextNode("OOS"));
-    chartMeta.append(isLegend, oosLegend);
-  }
-  chartTop.append(chartMeta);
-  if (headlinePct !== null && headlinePct !== undefined) {
-    const retBadge = el("span", `return-badge ${headlinePct >= 0 ? "pill-pos" : "pill-neg"}`, fmtPct(headlinePct, true));
-    chartTop.append(retBadge);
-  }
-  well.append(chartTop);
-  if (curve) {
-    well.append(curve.svg);
-  }
-  root.append(well);
-
-  // 6-tile KPI grid (In-Sample headline metrics)
+  // 2. Vela Metric Strip (strictly Net Profit + Profit Factor tinted, matching Vela's BacktestSummaryStrip)
   const pf = isMetrics.profit_factor;
   const winRate = isMetrics.win_rate_pct;
   const maxDdPct = isBt.max_drawdown_pct ?? isMetrics.max_drawdown_pct;
-  const maxDdSigned = typeof maxDdPct === "number" ? -Math.abs(maxDdPct) : null;
   const closedTrades = isBt.closed_trades ?? isMetrics.closed_trades;
   const sharpe = isBt.sharpe_ratio;
+  const bhPct = isBt.buy_and_hold_pct;
+  const outperf = isBt.strategy_outperformance;
 
-  const kpis: Array<{ label: string; value: string; sub: string; tone?: "pos" | "neg" | "warn" }> = [
+  const stripItems: Array<{ label: string; value: string; sub: string; tone?: "tone-pos" | "tone-neg" }> = [
     {
       label: "Net Profit",
       value: fmtMoney(netProfit, true),
-      sub: isReturnPct !== null ? `${fmtPct(isReturnPct, true)} return` : `Cap ${fmtMoney(initCap, false)}`,
-      tone: typeof netProfit === "number" ? (netProfit >= 0 ? "pos" : "neg") : undefined,
+      sub: isReturnPct !== null ? `${fmtPct(isReturnPct, true, 2)} return` : `Cap ${fmtMoney(initCap, false)}`,
+      tone: typeof netProfit === "number" ? (netProfit > 0 ? "tone-pos" : netProfit < 0 ? "tone-neg" : undefined) : undefined,
     },
     {
       label: "Profit Factor",
       value: pf !== null && pf !== undefined ? fmtNum(pf, 2) : "—",
-      sub: typeof isBt.cagr_pct === "number" ? `CAGR ${fmtPct(isBt.cagr_pct, true)}` : "In-sample ratio",
-      tone: typeof pf === "number" ? (pf >= 1.5 ? "pos" : pf < 1 ? "neg" : undefined) : undefined,
-    },
-    {
-      label: "Max Drawdown",
-      value: maxDdSigned !== null ? fmtPct(maxDdSigned, false) : "—",
-      sub: typeof isBt.max_drawdown === "number" ? `-${fmtMoney(Math.abs(isBt.max_drawdown), false)}` : "Peak-to-trough",
-      tone: typeof maxDdPct === "number" ? (Math.abs(maxDdPct) > 20 ? "neg" : "warn") : undefined,
+      sub: typeof isBt.cagr_pct === "number" ? `CAGR ${fmtPct(isBt.cagr_pct, true)}` : "Gross P / L",
+      tone: typeof pf === "number" ? (pf > 1 ? "tone-pos" : pf < 1 ? "tone-neg" : undefined) : undefined,
     },
     {
       label: "Win Rate",
       value: winRate !== null && winRate !== undefined ? fmtPct(winRate, false) : "—",
-      sub: typeof isBt.sortino_ratio === "number" ? `Sortino ${fmtNum(isBt.sortino_ratio, 2)}` : "Winning trades",
+      sub: `${fmtInt(closedTrades)} trades`,
     },
     {
-      label: "Closed Trades",
-      value: fmtInt(closedTrades),
-      sub: typeof isBt.open_trades === "number" ? `${fmtInt(isBt.open_trades)} open` : "Executed",
+      label: "Max Drawdown",
+      value: typeof maxDdPct === "number" ? fmtPct(-Math.abs(maxDdPct), false) : "—",
+      sub: typeof isBt.max_drawdown === "number" ? `-${fmtMoney(Math.abs(isBt.max_drawdown), false)}` : "Peak to trough",
     },
     {
       label: "Sharpe Ratio",
       value: sharpe !== null && sharpe !== undefined ? fmtNum(sharpe, 2) : "—",
-      sub: typeof isBt.buy_and_hold_pct === "number" ? `B&H ${fmtPct(isBt.buy_and_hold_pct, true)}` : "Risk-adjusted",
-      tone: typeof sharpe === "number" ? (sharpe >= 1.2 ? "pos" : sharpe < 0 ? "neg" : undefined) : undefined,
+      sub: typeof isBt.sortino_ratio === "number" ? `Sortino ${fmtNum(isBt.sortino_ratio, 2)}` : "Risk-adjusted",
+    },
+    {
+      label: "Buy & Hold",
+      value: bhPct !== undefined && bhPct !== null ? fmtPct(bhPct, true) : "—",
+      sub: typeof outperf === "number" ? `Alpha ${fmtCompactMoney(outperf, true)}` : "Window benchmark",
     },
   ];
 
-  const grid = el("div", "kpi-grid");
-  for (const item of kpis) {
-    const tile = el("div", "kpi");
-    tile.append(
+  const kpiStrip = el("section", "kpi-strip");
+  for (const item of stripItems) {
+    const cell = el("div", "kpi-cell");
+    cell.append(
       el("span", "kpi-label", item.label),
-      el("span", `kpi-value${item.tone ? ` ${item.tone}` : ""}`, item.value),
+      el("span", `kpi-val${item.tone ? ` ${item.tone}` : ""}`, item.value),
       el("span", "kpi-sub", item.sub),
     );
-    grid.append(tile);
+    kpiStrip.append(cell);
   }
-  root.append(grid);
+  root.append(kpiStrip);
 
-  // Held-out (OOS) strip
+  // 3. Hero Interactive HiDPI Equity Curve Stage
+  const stage = el("section", "chart-stage");
+  const toolbar = el("div", "chart-toolbar");
+  const tbLeft = el("div", "chart-toolbar-left");
+  tbLeft.append(el("span", "chart-heading", "Normalized Equity (%)"));
+
+  const readoutEl = el("span", "chart-readout");
+  const setIdleReadout = (peak?: number) => {
+    readoutEl.replaceChildren();
+    const parts: string[] = [];
+    if (finalEquity !== null) parts.push(`Equity ${fmtMoney(finalEquity, false)}`);
+    if (peak !== undefined && Number.isFinite(peak)) parts.push(`Peak ${fmtPct(peak, true)}`);
+    if (typeof isBt.max_runup_pct === "number") parts.push(`Runup ${fmtPct(isBt.max_runup_pct, true)}`);
+    readoutEl.textContent = parts.join(" · ");
+  };
+  tbLeft.append(readoutEl);
+
+  const tbRight = el("div", "chart-toolbar-right");
+  const isLeg = el("span", "legend-item");
+  const swPos = el("span", "legend-dot");
+  swPos.style.background = "var(--pos)";
+  isLeg.append(swPos, document.createTextNode("Above 0%"));
+  const negLeg = el("span", "legend-item");
+  const swNeg = el("span", "legend-dot");
+  swNeg.style.background = "var(--neg)";
+  negLeg.append(swNeg, document.createTextNode("Below 0%"));
+  tbRight.append(isLeg, negLeg);
+
+  if (oosWin?.equity_curve_pct && oosWin.equity_curve_pct.length >= 2) {
+    const oosLeg = el("span", "legend-item");
+    const swOos = el("span", "legend-dot");
+    swOos.style.background = "var(--oos-line)";
+    oosLeg.append(swOos, document.createTextNode("Held-Out OOS"));
+    tbRight.append(oosLeg);
+  }
+  toolbar.append(tbLeft, tbRight);
+
+  const canvasWrap = el("div", "canvas-wrap");
+  const tooltip = el("div", "hover-tip");
+  tooltip.hidden = true;
+  canvasWrap.append(tooltip);
+
+  stage.append(toolbar, canvasWrap);
+  root.append(stage);
+
+  const mounted = mountEquityCanvas(canvasWrap, tooltip, {
+    isCurveRaw: isWin?.equity_curve_pct,
+    oosCurveRaw: oosWin?.equity_curve_pct,
+    initialCapital: initCap,
+    startDate: rangeStart,
+    endDate: rangeEnd,
+    oosStartDate: oosBt?.from,
+    onHover: (info) => {
+      if (!info) {
+        setIdleReadout(mounted?.peakPct);
+        return;
+      }
+      readoutEl.replaceChildren();
+      const valStrong = el("strong", info.pct >= 0 ? "tone-pos" : "tone-neg", fmtPct(info.pct, true, 2));
+      readoutEl.append(
+        valStrong,
+        document.createTextNode(` · ${fmtMoney(info.equity, false)}`),
+        ...(info.ddFromPeak < -0.05 ? [document.createTextNode(` · DD ${fmtPct(info.ddFromPeak, false, 1)}`)] : []),
+        ...(oosWin ? [document.createTextNode(` · ${info.phase === "OOS" ? "Held-Out OOS" : "In-Sample"}`)] : []),
+      );
+    },
+  });
+  if (mounted) {
+    activeCleanup = mounted.cleanup;
+    setIdleReadout(mounted.peakPct);
+  } else {
+    setIdleReadout();
+    canvasWrap.style.display = "grid";
+    canvasWrap.style.placeItems = "center";
+    canvasWrap.append(el("span", "subline", "No closed-trade equity curve points in this window."));
+  }
+
+  // 4. Lower Institutional Breakdown Panels (fills side-panel/fullscreen cleanly)
+  const details = el("section", "details-grid");
+
+  // Left Pane: Profit & Risk Profile
+  const leftPane = el("div", "detail-pane");
+  const leftHead = el("div", "pane-head");
+  leftHead.append(
+    el("span", "pane-title", "Profit & Risk Profile"),
+    el("span", "pane-meta", `Start ${fmtMoney(initCap, false)}`),
+  );
+  leftPane.append(leftHead);
+
+  const gp = typeof isBt.gross_profit === "number" ? Math.abs(isBt.gross_profit) : null;
+  const gl = typeof isBt.gross_loss === "number" ? Math.abs(isBt.gross_loss) : null;
+  if (gp !== null && gl !== null && gp + gl > 0) {
+    const gpPct = Math.max(4, Math.min(96, (gp / (gp + gl)) * 100));
+    const barBlock = el("div", "bar-block");
+    const labels = el("div", "bar-labels");
+    labels.append(
+      el("span", "tone-pos", `Gross Profit ${fmtMoney(gp, true)}`),
+      el("span", "tone-neg", `Gross Loss -${fmtMoney(gl, false)}`),
+    );
+    const track = el("div", "bar-track");
+    const posBar = el("div", "bar-fill-pos");
+    posBar.style.width = `${gpPct.toFixed(1)}%`;
+    const negBar = el("div", "bar-fill-neg");
+    negBar.style.width = `${(100 - gpPct).toFixed(1)}%`;
+    track.append(posBar, negBar);
+    barBlock.append(labels, track);
+    leftPane.append(barBlock);
+  }
+
+  const leftSpecs = el("div", "spec-grid");
+  const addSpec = (container: HTMLElement, k: string, v: string, cls?: string) => {
+    const row = el("div", "spec-row");
+    row.append(el("span", "spec-k", k), el("span", `spec-v${cls ? ` ${cls}` : ""}`, v));
+    container.append(row);
+  };
+  addSpec(leftSpecs, "Final Equity", fmtMoney(finalEquity, false));
+  addSpec(leftSpecs, "Max Runup", typeof isBt.max_runup_pct === "number" ? fmtPct(isBt.max_runup_pct, true) : "—");
+  addSpec(leftSpecs, "Open Trades", fmtInt(isBt.open_trades ?? 0));
+  addSpec(leftSpecs, "Open P&L", fmtMoney(isBt.open_profit ?? 0, true));
+  leftPane.append(leftSpecs);
+  details.append(leftPane);
+
+  // Right Pane: Held-Out OOS (if present) OR Benchmark & Integrity
+  const rightPane = el("div", "detail-pane");
   if (oosWin && oosBt) {
-    const strip = el("div", "oos-strip");
-    const oosHead = el("div", "oos-head");
-    oosHead.append(el("span", "oos-title", "Held-Out (OOS)"));
-    const oosDates = [oosBt.from?.slice(0, 10), oosBt.to?.slice(0, 10)].filter(Boolean).join(" → ");
-    if (oosDates) oosHead.append(el("span", "subtitle", `${oosDates} · ${fmtInt(oosBt.closed_trades)} trades`));
+    const oosHead = el("div", "pane-head");
+    oosHead.append(
+      el("span", "pane-title", "Held-Out Out-of-Sample"),
+      el("span", "pane-meta", `${fmtDateRange(oosBt.from, oosBt.to)} · ${fmtInt(oosBt.closed_trades)} trades`),
+    );
+    rightPane.append(oosHead);
 
-    const oosMetricsEl = el("div", "oos-metrics");
+    const oosGrid = el("div", "oos-grid");
     const oosPf = oosMetrics?.profit_factor;
     const oosDd = oosBt.max_drawdown_pct ?? oosMetrics?.max_drawdown_pct;
-    const items: Array<{ k: string; v: string; cls?: string }> = [
+    const oosItems: Array<{ k: string; v: string; cls?: string }> = [
       {
         k: "OOS Net Profit",
         v: fmtMoney(oosBt.net_profit, true),
-        cls: typeof oosBt.net_profit === "number" ? (oosBt.net_profit >= 0 ? "pos" : "neg") : undefined,
+        cls: typeof oosBt.net_profit === "number" ? (oosBt.net_profit > 0 ? "tone-pos" : oosBt.net_profit < 0 ? "tone-neg" : undefined) : undefined,
       },
       {
         k: "OOS Profit Factor",
         v: oosPf !== null && oosPf !== undefined ? fmtNum(oosPf, 2) : "—",
-        cls: typeof oosPf === "number" ? (oosPf >= 1.3 ? "pos" : oosPf < 1 ? "neg" : undefined) : undefined,
+        cls: typeof oosPf === "number" ? (oosPf > 1 ? "tone-pos" : oosPf < 1 ? "tone-neg" : undefined) : undefined,
       },
       {
         k: "OOS Max DD",
         v: typeof oosDd === "number" ? fmtPct(-Math.abs(oosDd), false) : "—",
-        cls: typeof oosDd === "number" ? "warn" : undefined,
       },
       {
-        k: "Buy & Hold",
+        k: "OOS Buy & Hold",
         v: fmtPct(oosBt.buy_and_hold_pct, true),
       },
     ];
-    for (const m of items) {
-      const col = el("div", "oos-item");
-      col.append(el("span", "oos-k", m.k), el("span", `oos-v${m.cls ? ` ${m.cls}` : ""}`, m.v));
-      oosMetricsEl.append(col);
+    for (const m of oosItems) {
+      const cell = el("div", "oos-cell");
+      cell.append(el("span", "oos-k", m.k), el("span", `oos-v${m.cls ? ` ${m.cls}` : ""}`, m.v));
+      oosGrid.append(cell);
     }
-    strip.append(oosHead, oosMetricsEl);
-    root.append(strip);
-  }
+    rightPane.append(oosGrid);
+  } else {
+    const benchHead = el("div", "pane-head");
+    benchHead.append(
+      el("span", "pane-title", "Benchmark & Integrity"),
+      el("span", "pane-meta", isBt.risk_halted ? "Risk halted" : "Clean run"),
+    );
+    rightPane.append(benchHead);
 
-  // Optional integrity warnings or history cap notice
+    if (isReturnPct !== null && typeof bhPct === "number") {
+      const scale = Math.max(Math.abs(isReturnPct), Math.abs(bhPct), 1);
+      const barBlock = el("div", "bar-block");
+      const labels = el("div", "bar-labels");
+      labels.append(
+        el("span", isReturnPct >= 0 ? "tone-pos" : "tone-neg", `Strategy ${fmtPct(isReturnPct, true)}`),
+        el("span", undefined, `Buy & Hold ${fmtPct(bhPct, true)}`),
+      );
+      const track = el("div", "bar-track");
+      const stratFill = el("div", isReturnPct >= 0 ? "bar-fill-pos" : "bar-fill-neg");
+      stratFill.style.width = `${Math.max(3, (Math.abs(isReturnPct) / scale) * 100).toFixed(1)}%`;
+      track.append(stratFill);
+      const track2 = el("div", "bar-track");
+      const bhFill = el("div", "bar-fill-muted");
+      bhFill.style.width = `${Math.max(3, (Math.abs(bhPct) / scale) * 100).toFixed(1)}%`;
+      track2.append(bhFill);
+      barBlock.append(labels, track, track2);
+      rightPane.append(barBlock);
+    }
+
+    const rightSpecs = el("div", "spec-grid");
+    addSpec(
+      rightSpecs,
+      "Outperformance",
+      fmtCompactMoney(outperf, true),
+      typeof outperf === "number" ? (outperf > 0 ? "tone-pos" : outperf < 0 ? "tone-neg" : undefined) : undefined,
+    );
+    addSpec(
+      rightSpecs,
+      "Integrity",
+      data.integrity_warnings?.length ? `${data.integrity_warnings.length} warning(s)` : "No lookahead flags",
+      data.integrity_warnings?.length ? "tone-warn" : undefined,
+    );
+    rightPane.append(rightSpecs);
+  }
+  details.append(rightPane);
+  root.append(details);
+
+  // 5. Optional Warning / Plan Cap Notice
   if ((data.integrity_warnings && data.integrity_warnings.length > 0) || market.history_limited) {
-    const notice = el("div", "notice");
+    const notice = el("div", "notice-bar");
     const parts: string[] = [];
     if (market.history_limited) {
       parts.push(`History capped at ${fmtInt(market.max_historical_bars)} bars on your current plan.`);
@@ -711,21 +1133,11 @@ function renderBacktest(data: CardPayload) {
     root.append(notice);
   }
 
-  // Footer
-  const footer = el("div", "footer");
-  footer.append(el("span", "caption", "Historical simulation, not trading advice."));
-  if (data.chart_url) {
-    const cta = el("button", "btn btn-primary", "Open on Vela Chart");
-    cta.type = "button";
-    cta.append(arrowIcon());
-    cta.addEventListener("click", () => void openExternal(data.chart_url!));
-    footer.append(cta);
-  }
-  root.append(footer);
+  root.append(buildFooter(data.script_id));
 }
 
 function renderSavedScript(data: CardPayload) {
-  root.replaceChildren();
+  clearView();
   const name = data.name || data.script_name || data.script?.title || "Pine Script®";
   const rawType = data.type || data.script?.type || "script";
   const typeLabel = rawType.charAt(0).toUpperCase() + rawType.slice(1);
@@ -733,41 +1145,44 @@ function renderSavedScript(data: CardPayload) {
   const valid = data.valid === true;
   const saved = data.saved === true;
 
-  // Header
-  const header = el("div", "header");
-  const titleWrap = el("div", "title-wrap");
-  titleWrap.append(velaMark());
-  const titleCol = el("div", "title-col");
-  const titleRow = el("div", "title-row");
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  const line = el("div", "title-line");
   const h1 = el("h1", "title", name);
   h1.title = name;
-  titleRow.append(h1, el("span", "market-pill", typeLabel));
-  titleCol.append(
-    titleRow,
+  line.append(h1, el("span", "ticker-tag", typeLabel));
+  block.append(
+    line,
     el(
       "span",
-      "subtitle",
-      saved ? "Saved to Indicators → My Scripts in your Vela account" : "Lint check did not pass — nothing was saved",
+      "subline",
+      saved ? "Saved to Indicators / My Scripts in your Vela account" : "Lint check did not pass — nothing was saved",
     ),
   );
-  titleWrap.append(titleCol);
+  left.append(block);
 
-  const badges = el("div", "badges");
-  badges.append(el("span", `pill ${valid ? "pill-pos" : "pill-neg"}`, valid ? `Pine v${pineVer} Valid ✓` : "Lint Failed"));
-  if (saved) {
-    badges.append(el("span", "pill pill-accent", data.created === false ? "Updated in My Scripts ✓" : "Saved to My Scripts ✓"));
-  }
+  const right = el("div", "topbar-right");
+  right.append(el("span", `status-pill ${valid ? "pos" : "neg"}`, valid ? `Pine v${pineVer} Valid` : "Lint Failed"));
   if (data.on_chart === "added" || data.on_chart === "updated") {
-    const livePill = el("span", "pill pill-pos");
-    livePill.append(el("span", "live-dot"), document.createTextNode("Live on Chart"));
-    badges.append(livePill);
+    const live = el("span", "status-pill pos");
+    live.append(el("span", "live-dot"), document.createTextNode("Live on Chart"));
+    right.append(live);
   } else if (data.on_chart === "queued") {
-    badges.append(el("span", "pill pill-warn", "Queued for Chart"));
+    right.append(el("span", "status-pill warn", "Queued for Chart"));
   }
-  header.append(titleWrap, badges);
-  root.append(header);
+  if (data.chart_url) {
+    const cta = el("button", "btn btn-primary", "Open on Vela Chart");
+    cta.type = "button";
+    cta.append(externalIcon());
+    cta.addEventListener("click", () => void openExternal(data.chart_url!));
+    right.append(cta);
+  }
+  topbar.append(left, right);
+  root.append(topbar);
 
-  const body = el("div", "save-body");
+  const body = el("div", "content-body");
   if (!valid && data.errors && data.errors.length > 0) {
     const ul = el("ul", "diag-list");
     for (const err of data.errors.slice(0, 5)) {
@@ -778,36 +1193,22 @@ function renderSavedScript(data: CardPayload) {
     }
     body.append(ul);
   } else {
-    const grid = el("div", "save-meta-grid");
-    const c1 = el("div", "save-cell");
-    c1.append(el("span", "oos-k", "Script Type"), el("span", "oos-v", `${typeLabel}${data.script?.overlay ? " · Overlay" : ""}`));
-
-    const c2 = el("div", "save-cell");
-    c2.append(el("span", "oos-k", "Script ID"), el("span", "oos-v mono", data.script_id ?? "—"));
-
-    const c3 = el("div", "save-cell");
+    const strip = el("div", "meta-strip");
+    const c1 = el("div", "meta-cell");
+    c1.append(el("span", "kpi-label", "Script Type"), el("span", "oos-v", `${typeLabel}${data.script?.overlay ? " · Overlay" : ""}`));
+    const c2 = el("div", "meta-cell");
+    c2.append(el("span", "kpi-label", "Script ID"), el("span", "oos-v mono", data.script_id ?? "—"));
+    const c3 = el("div", "meta-cell");
     const target = [data.symbol?.toUpperCase(), formatTimeframeShort(data.timeframe)].filter(Boolean).join(" · ");
-    c3.append(el("span", "oos-k", target ? "Chart Target" : "Destination"), el("span", "oos-v", target || "My Scripts"));
-
-    grid.append(c1, c2, c3);
-    body.append(grid);
+    c3.append(el("span", "kpi-label", target ? "Chart Target" : "Destination"), el("span", "oos-v", target || "My Scripts"));
+    strip.append(c1, c2, c3);
+    body.append(strip);
   }
-  root.append(body);
-
-  // Footer
-  const footer = el("div", "footer");
-  footer.append(el("span", "caption", "Pine Script® v6 · Vela by LuxAlgo"));
-  if (data.chart_url) {
-    const cta = el("button", "btn btn-primary", "Open on Vela Chart");
-    cta.type = "button";
-    cta.append(arrowIcon());
-    cta.addEventListener("click", () => void openExternal(data.chart_url!));
-    footer.append(cta);
-  }
-  root.append(footer);
+  root.append(body, buildFooter(data.script_id));
 }
 
 function renderResult(result: { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean }) {
+  lastRenderedResult = result;
   const data = (result.structuredContent ?? {}) as CardPayload;
   const text = result.content?.find((c) => c.type === "text")?.text;
 
@@ -830,7 +1231,6 @@ function renderResult(result: { structuredContent?: unknown; content?: Array<{ t
   renderLoading();
 }
 
-// Initial skeleton before host delivers tool input / result.
 renderLoading();
 
 app.ontoolinput = ({ arguments: args }) => {
@@ -843,25 +1243,36 @@ app.ontoolresult = (result) => {
 
 app.onhostcontextchanged = (ctx: Partial<McpUiHostContext>) => {
   if (ctx.theme === "light" || ctx.theme === "dark") applyTheme(ctx.theme);
+  if (ctx.displayMode) applyDisplayMode(ctx.displayMode);
 };
 
-// Preview event hook for local visual verification in headless browsers.
 window.addEventListener("vela:preview", (event) => {
-  const detail = (event as CustomEvent<{ theme?: string; result?: Parameters<typeof renderResult>[0]; loading?: Record<string, unknown> }>).detail;
-  if (detail?.theme) applyTheme(detail.theme);
+  const detail = (
+    event as CustomEvent<{
+      theme?: string;
+      displayMode?: string;
+      result?: Parameters<typeof renderResult>[0];
+      loading?: Record<string, unknown>;
+    }>
+  ).detail;
+  if (detail?.theme) document.documentElement.dataset.theme = detail.theme === "light" ? "light" : "dark";
+  if (detail?.displayMode) applyDisplayMode(detail.displayMode);
   if (detail?.loading) renderLoading(detail.loading);
   else if (detail?.result) renderResult(detail.result);
 });
 
-// Compatibility: older ChatGPT hosts expose initial output on window.openai.toolOutput.
 const legacyOutput = (window as unknown as { openai?: { toolOutput?: CardPayload } }).openai?.toolOutput;
 if (legacyOutput && typeof legacyOutput === "object") {
   renderResult({ structuredContent: legacyOutput });
 }
 
-void app.connect().then(() => {
-  const ctx = app.getHostContext();
-  if (ctx?.theme) applyTheme(ctx.theme);
-}).catch(() => {
-  // Standalone preview without MCP host
-});
+void app
+  .connect()
+  .then(() => {
+    const ctx = app.getHostContext();
+    if (ctx?.theme) applyTheme(ctx.theme);
+    if (ctx?.displayMode) applyDisplayMode(ctx.displayMode);
+  })
+  .catch(() => {
+    // Standalone preview without MCP host
+  });

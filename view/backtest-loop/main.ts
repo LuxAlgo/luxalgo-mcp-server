@@ -1,5 +1,5 @@
 /*
-  ui://vela/backtest-loop — Live progress monitor widget for
+  ui://vela/backtest-loop — Native Vela terminal progress monitor for
   quant_start_backtest_loop and quant_get_backtest_loop_info.
 
   Auto-polls the app-only tool `quant_loop_sync` every 12 seconds while the
@@ -36,14 +36,11 @@ type LoopInfoPayload = {
 };
 
 type LoopResultPayload = {
-  // From quant_get_backtest_loop_info / quant_loop_sync
   loop?: LoopInfoPayload;
-  // From quant_start_backtest_loop
   loop_id?: string;
   status?: string;
   running?: boolean;
   report_url?: string;
-  // Error / upgrade / paywall fields
   error_code?: string;
   window?: string;
   resets_at?: string;
@@ -56,8 +53,18 @@ const USAGE_URL = "https://app.luxalgo.com/account/usage";
 const UPGRADE_URL = "https://app.luxalgo.com/account/plan";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// Official Vela Morning Star V paths (matches LuxAlgo/app logos/vela.tsx)
+const VELA_V_PATHS = [
+  "M0 -140L32.91 -140L77.52 -62.73L61.06 -34.24Z",
+  "M161.66 -140L128.75 -140L84.14 -62.73L100.59 -34.24Z",
+  "M80.83 -52.04L95.85 -26.02L80.83 0L65.81 -26.02Z",
+];
+
 const root = document.getElementById("root")!;
-const app = new App({ name: "LuxAlgo Vela Backtest Loop", version: "1.0.0" });
+const app = new App(
+  { name: "LuxAlgo Vela Backtest Loop", version: "1.1.0" },
+  { availableDisplayModes: ["inline", "fullscreen"] },
+);
 
 let currentLoop: LoopInfoPayload | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +73,12 @@ let connected = false;
 
 function applyTheme(theme: string | undefined) {
   document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+}
+
+function applyDisplayMode(mode: string | undefined) {
+  if (mode === "inline" || mode === "fullscreen" || mode === "pip") {
+    document.documentElement.dataset.displayMode = mode;
+  }
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -90,34 +103,27 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return node;
 }
 
+function velaMarkSvg(): SVGSVGElement {
+  const svg = svgEl("svg", { viewBox: "0 -142 161.66 148", "aria-hidden": "true" });
+  const g = svgEl("g", { fill: "currentColor" });
+  for (const d of VELA_V_PATHS) g.append(svgEl("path", { d }));
+  svg.append(g);
+  return svg;
+}
+
 function velaMark(): HTMLElement {
-  const wrap = el("div", "brand-mark");
-  const svg = svgEl("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", "aria-hidden": "true" });
-  const defs = svgEl("defs");
-  const grad = svgEl("linearGradient", { id: "velaLoopGrad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
-  grad.append(
-    svgEl("stop", { offset: "0%", "stop-color": "#818cf8" }),
-    svgEl("stop", { offset: "100%", "stop-color": "#3b82f6" }),
-  );
-  defs.append(grad);
-  svg.append(
-    defs,
-    svgEl("path", {
-      d: "M3 4.5L10 16.5L17 4.5H13.4L10 10.6L6.6 4.5H3Z",
-      fill: "url(#velaLoopGrad)",
-    }),
-  );
-  wrap.append(svg);
+  const wrap = el("span", "vela-mark");
+  wrap.append(velaMarkSvg());
   return wrap;
 }
 
-function arrowIcon(): SVGSVGElement {
-  const svg = svgEl("svg", { width: 13, height: 13, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" });
+function externalIcon(): SVGSVGElement {
+  const svg = svgEl("svg", { width: 12, height: 12, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" });
   svg.append(
     svgEl("path", {
-      d: "M3.5 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12",
+      d: "M6.5 3.5H3.5A1.5 1.5 0 0 0 2 5v7.5A1.5 1.5 0 0 0 3.5 14H11a1.5 1.5 0 0 0 1.5-1.5v-3M9.5 2H14m0 0v4.5M14 2L7.5 8.5",
       stroke: "currentColor",
-      "stroke-width": "1.6",
+      "stroke-width": "1.5",
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
     }),
@@ -166,11 +172,11 @@ function formatDuration(seconds: number | undefined): string {
 function statusMeta(status: string): { label: string; cls: string; live: boolean } {
   switch (status) {
     case "running":
-      return { label: "Running", cls: "pill-pos", live: true };
+      return { label: "Running", cls: "pos", live: true };
     case "paused_budget":
-      return { label: "Paused · Usage Limit", cls: "pill-warn", live: false };
+      return { label: "Paused · Usage Limit", cls: "warn", live: false };
     case "succeeded":
-      return { label: "Completed ✓", cls: "pill-pos", live: false };
+      return { label: "Completed", cls: "pos", live: false };
     case "timed_out":
       return { label: "Time Limit Reached", cls: "", live: false };
     case "stuck":
@@ -178,10 +184,19 @@ function statusMeta(status: string): { label: string; cls: string; live: boolean
     case "cancelled":
       return { label: "Stopped", cls: "", live: false };
     case "failed":
-      return { label: "Failed", cls: "pill-neg", live: false };
+      return { label: "Failed", cls: "neg", live: false };
     default:
-      return { label: status || "Active", cls: "pill-accent", live: false };
+      return { label: status || "Active", cls: "", live: false };
   }
+}
+
+function buildFooter(captionText: string): HTMLElement {
+  const footer = el("footer", "footer");
+  footer.append(el("span", undefined, captionText));
+  const brand = el("span", "footer-brand");
+  brand.append(velaMarkSvg(), document.createTextNode("Vela by LuxAlgo"));
+  footer.append(brand);
+  return footer;
 }
 
 function stopPolling() {
@@ -235,154 +250,180 @@ document.addEventListener("visibilitychange", () => {
 
 function renderLoading() {
   root.replaceChildren();
-  const header = el("div", "header");
-  const titleWrap = el("div", "title-wrap");
-  titleWrap.append(velaMark());
-  const col = el("div", "title-col");
-  col.append(el("h1", "title", "Quant Backtest Loop"), el("span", "subtitle", "Loading autonomous search status…"));
-  titleWrap.append(col);
-  header.append(titleWrap);
-  root.append(header);
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(el("h1", "title", "Quant Backtest Loop"), el("span", "subline", "Loading autonomous search status"));
+  left.append(block);
+  topbar.append(left, el("span", "status-pill", "Loading"));
+  root.append(topbar);
 
-  const tel = el("div", "telemetry");
-  const skelRow = el("div", "skel");
-  skelRow.style.height = "52px";
-  const skelBar = el("div", "skel");
-  skelBar.style.height = "8px";
-  tel.append(skelRow, skelBar);
-  root.append(tel);
+  const body = el("div", "content-body");
+  const s1 = el("div", "skel");
+  s1.style.height = "56px";
+  const s2 = el("div", "skel");
+  s2.style.height = "120px";
+  body.append(s1, s2);
+  root.append(body, buildFooter("Vela by LuxAlgo"));
 }
 
 function renderUpgrade(upgradeUrl: string, message?: string) {
   stopPolling();
   currentLoop = null;
   root.replaceChildren();
-  const box = el("div", "paywall");
-  const head = el("div", "paywall-head");
-  head.append(velaMark());
-  const col = el("div", "title-col");
-  col.append(
-    el("h1", "paywall-title", "Autonomous Backtest Loops"),
-    el("span", "subtitle", "Ultimate & Ultra Plans"),
-  );
-  head.append(col);
 
-  const desc = el(
-    "p",
-    "paywall-desc",
-    message ||
-      "Backtest Loops run continuously on LuxAlgo's servers to write, test and verify Pine Script® strategies against your exact criteria. Upgrade to Ultimate or Ultra to unlock autonomous Backtest Loops.",
-  );
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(el("h1", "title", "Autonomous Backtest Loops"), el("span", "subline", "Ultimate and Ultra Plans"));
+  left.append(block);
+  topbar.append(left, el("span", "status-pill", "Plan Required"));
+  root.append(topbar);
 
+  const body = el("div", "content-body");
+  const box = el("div", "paywall-box");
+  box.append(
+    el("h2", "paywall-title", "Upgrade to run autonomous Backtest Loops"),
+    el(
+      "p",
+      "paywall-desc",
+      message ||
+        "Backtest Loops run continuously on LuxAlgo's servers to write, test, and verify Pine Script® strategies against your exact criteria. Upgrade to Ultimate or Ultra to unlock them.",
+    ),
+  );
   const actions = el("div", "actions");
   const cta = el("button", "btn btn-primary", "Upgrade to Ultimate / Ultra");
   cta.type = "button";
-  cta.append(arrowIcon());
+  cta.append(externalIcon());
   cta.addEventListener("click", () => void openExternal(upgradeUrl));
   actions.append(cta);
-  box.append(head, desc, actions);
-  root.append(box);
+  box.append(actions);
+  body.append(box);
+  root.append(body, buildFooter("Historical simulation, not trading advice."));
 }
 
 function renderPaywall(data: LoopResultPayload, message?: string) {
   stopPolling();
   currentLoop = null;
   root.replaceChildren();
-  const box = el("div", "paywall");
+
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(
+    el("h1", "title", data.error_code === "usage_limit_reached" ? "Quant Usage Limit Reached" : "Out of Quant Usage"),
+    el("span", "subline", "Quant Backtest Loop"),
+  );
+  left.append(block);
+  topbar.append(left, el("span", "status-pill warn", "Usage Limit"));
+  root.append(topbar);
+
+  const body = el("div", "content-body");
+  const box = el("div", "paywall-box");
   box.style.borderColor = "var(--warn-border)";
-  const head = el("div", "paywall-head");
-  head.append(velaMark());
-  const col = el("div", "title-col");
-  col.append(
-    el("h1", "paywall-title", data.error_code === "usage_limit_reached" ? "Quant Usage Limit Reached" : "Out of Quant Usage"),
-    el("span", "subtitle", "Quant plan usage"),
+  box.append(
+    el("h2", "paywall-title", "Add usage to continue running Backtest Loops"),
+    el("p", "paywall-desc", message || "Add extra usage or upgrade your plan to continue running autonomous Backtest Loops."),
   );
-  head.append(col);
-
-  const desc = el(
-    "p",
-    "paywall-desc",
-    message || "Add extra usage or upgrade your plan to continue running autonomous Backtest Loops.",
-  );
-
   const actions = el("div", "actions");
   const usageBtn = el("button", "btn btn-primary", "Add Extra Usage");
   usageBtn.type = "button";
-  usageBtn.append(arrowIcon());
+  usageBtn.append(externalIcon());
   usageBtn.addEventListener("click", () => void openExternal(data.usage_url || USAGE_URL));
 
   const upgradeBtn = el("button", "btn", "Upgrade Plan");
   upgradeBtn.type = "button";
-  upgradeBtn.append(arrowIcon());
   upgradeBtn.addEventListener("click", () => void openExternal(data.upgrade_url || UPGRADE_URL));
 
   actions.append(usageBtn, upgradeBtn);
-  box.append(head, desc, actions);
-  root.append(box);
+  box.append(actions);
+  body.append(box);
+  root.append(body, buildFooter("Historical simulation, not trading advice."));
 }
 
 function renderError(message: string) {
   stopPolling();
   currentLoop = null;
   root.replaceChildren();
-  const box = el("div", "paywall");
+
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  block.append(el("h1", "title", "Quant Backtest Loop"), el("span", "subline", "Unavailable"));
+  left.append(block);
+  topbar.append(left, el("span", "status-pill neg", "Error"));
+  root.append(topbar);
+
+  const body = el("div", "content-body");
+  const box = el("div", "paywall-box");
   box.style.borderColor = "var(--neg-border)";
-  box.append(el("h1", "paywall-title", "Backtest Loop Unavailable"), el("p", "paywall-desc", message));
-  root.append(box);
+  box.append(el("h2", "paywall-title", "Backtest Loop Unavailable"), el("p", "paywall-desc", message));
+  body.append(box);
+  root.append(body, buildFooter("Historical simulation, not trading advice."));
 }
 
 function renderLoop(loop: LoopInfoPayload) {
   root.replaceChildren();
   const meta = statusMeta(loop.status);
 
-  // Header
-  const header = el("div", "header");
-  const titleWrap = el("div", "title-wrap");
-  titleWrap.append(velaMark());
-  const titleCol = el("div", "title-col");
-  const titleRow = el("div", "title-row");
-  titleRow.append(el("h1", "title", "Quant Backtest Loop"));
+  // 1. Terminal Header
+  const topbar = el("header", "topbar");
+  const left = el("div", "topbar-left");
+  left.append(velaMark());
+  const block = el("div", "title-block");
+  const line = el("div", "title-line");
+  line.append(el("h1", "title", "Quant Backtest Loop"));
   if (loop.markets && loop.markets.length > 0) {
-    const marketsEl = el("div", "markets");
     for (const m of loop.markets.slice(0, 4)) {
-      marketsEl.append(el("span", "market-pill", `${m.ticker} · ${formatTf(m.timeframe)}`));
+      line.append(el("span", "ticker-tag", `${m.ticker} · ${formatTf(m.timeframe)}`));
     }
-    titleRow.append(marketsEl);
   }
-  titleCol.append(titleRow, el("span", "subtitle", `Loop ${loop.id}`));
-  titleWrap.append(titleCol);
+  block.append(line, el("span", "subline", `Loop ${loop.id}`));
+  left.append(block);
 
-  const statusPill = el("span", `pill ${meta.cls}`);
+  const right = el("div", "topbar-right");
+  const statusPill = el("span", `status-pill${meta.cls ? ` ${meta.cls}` : ""}`);
   if (meta.live) statusPill.append(el("span", "live-dot"));
   statusPill.append(document.createTextNode(meta.label));
-  header.append(titleWrap, statusPill);
-  root.append(header);
+  right.append(statusPill);
+  if (loop.report_url) {
+    const cta = el("button", "btn btn-primary", "Open Loop Report");
+    cta.type = "button";
+    cta.append(externalIcon());
+    cta.addEventListener("click", () => void openExternal(loop.report_url!));
+    right.append(cta);
+  }
+  topbar.append(left, right);
+  root.append(topbar);
 
-  // Telemetry & progress bar
-  const telemetry = el("div", "telemetry");
-  const statRow = el("div", "stat-row");
+  // 2. Telemetry Strip
+  const strip = el("section", "kpi-strip");
 
-  const attemptsStat = el("div", "stat");
-  attemptsStat.append(
-    el("span", "stat-k", "Attempts"),
-    el("span", "stat-v", loop.attempts !== undefined ? String(loop.attempts) : "Starting…"),
+  const c1 = el("div", "kpi-cell");
+  c1.append(
+    el("span", "kpi-label", "Attempts"),
+    el("span", "kpi-val", loop.attempts !== undefined ? String(loop.attempts) : "Starting"),
   );
 
   const found = loop.strategies_found;
   const req = loop.strategies_required;
-  const foundStat = el("div", "stat");
-  foundStat.append(el("span", "stat-k", "Strategies Found"));
-  const foundVal = el("span", `stat-v${found !== undefined && req !== undefined && found >= req && req > 0 ? " pos" : ""}`);
+  const c2 = el("div", "kpi-cell");
+  c2.append(el("span", "kpi-label", "Strategies Found"));
+  const foundVal = el("span", `kpi-val${found !== undefined && req !== undefined && found >= req && req > 0 ? " tone-pos" : ""}`);
   if (found !== undefined && req !== undefined) {
     foundVal.append(document.createTextNode(String(found)), el("span", "dim", ` / ${req}`));
   } else {
     foundVal.textContent = "—";
   }
-  foundStat.append(foundVal);
+  c2.append(foundVal);
 
-  const elapsedStat = el("div", "stat");
-  elapsedStat.append(el("span", "stat-k", "Elapsed Time"));
-  const elapsedVal = el("span", "stat-v");
+  const c3 = el("div", "kpi-cell");
+  c3.append(el("span", "kpi-label", "Elapsed Time"));
+  const elapsedVal = el("span", "kpi-val");
   if (loop.active_seconds !== undefined && loop.time_limit_seconds !== undefined) {
     elapsedVal.append(
       document.createTextNode(formatDuration(loop.active_seconds)),
@@ -391,11 +432,12 @@ function renderLoop(loop: LoopInfoPayload) {
   } else {
     elapsedVal.textContent = loop.active ? "Running" : "—";
   }
-  elapsedStat.append(elapsedVal);
+  c3.append(elapsedVal);
 
-  statRow.append(attemptsStat, foundStat, elapsedStat);
-  telemetry.append(statRow);
+  strip.append(c1, c2, c3);
+  root.append(strip);
 
+  // 3. Budget Progress Bar
   const pct =
     loop.active_seconds !== undefined && loop.time_limit_seconds && loop.time_limit_seconds > 0
       ? Math.min(100, Math.max(loop.active ? 4 : 0, (loop.active_seconds / loop.time_limit_seconds) * 100))
@@ -403,9 +445,9 @@ function renderLoop(loop: LoopInfoPayload) {
         ? 8
         : 100;
 
-  const progressWrap = el("div", "progress-wrap");
-  const progressHead = el("div", "progress-head");
-  progressHead.append(
+  const prog = el("div", "progress-strip");
+  const progHead = el("div", "progress-head");
+  progHead.append(
     el("span", undefined, loop.active ? "Search time budget" : "Total search duration"),
     el("span", undefined, `${Math.round(pct)}%`),
   );
@@ -413,89 +455,78 @@ function renderLoop(loop: LoopInfoPayload) {
   const fill = el("div", `progress-fill${loop.status === "running" ? " running" : ""}`);
   fill.style.width = `${pct.toFixed(1)}%`;
   track.append(fill);
-  progressWrap.append(progressHead, track);
-  telemetry.append(progressWrap);
-  root.append(telemetry);
+  prog.append(progHead, track);
+  root.append(prog);
 
-  // Budget paused banner
   if (loop.status === "paused_budget") {
-    const banner = el("div", "banner");
-    banner.append(
+    const notice = el("div", "notice-bar");
+    notice.append(
       el(
         "span",
-        "banner-text",
+        "notice-text",
         loop.status_reason || "This loop paused because your Quant usage reached its limit. Add extra usage to resume.",
       ),
     );
     const addBtn = el("button", "btn btn-primary btn-sm", "Add Extra Usage");
     addBtn.type = "button";
-    addBtn.append(arrowIcon());
+    addBtn.append(externalIcon());
     addBtn.addEventListener("click", () => void openExternal(USAGE_URL));
-    banner.append(addBtn);
-    root.append(banner);
+    notice.append(addBtn);
+    root.append(notice);
   }
 
-  // Ranked top strategies
+  // 4. Ranked Strategies Table
+  const tableSection = el("section", "table-section");
   const strategies = loop.strategies ?? [];
   const head = el("div", "section-head");
   head.append(
     el("span", undefined, "Ranked Strategies"),
-    el("span", undefined, strategies.length > 0 ? `Top ${Math.min(strategies.length, 6)} of ${strategies.length}` : "Waiting for backtests"),
+    el("span", undefined, strategies.length > 0 ? `Top ${Math.min(strategies.length, 10)} of ${strategies.length}` : "Waiting for backtests"),
   );
-  root.append(head);
+  tableSection.append(head);
 
   if (strategies.length > 0) {
     const list = el("ul", "strategy-list");
-    for (const s of strategies.slice(0, 6)) {
+    for (const s of strategies.slice(0, 10)) {
       const row = el("li", "strategy-row");
       row.append(el("span", "attempt-num", `#${s.attempt}`));
       const badge = el(
         "span",
-        `verdict-badge ${s.meets_every_criterion ? "pill-pos" : "pill-accent"}`,
+        `verdict-badge${s.meets_every_criterion ? " pass" : ""}`,
         s.meets_every_criterion ? "PASS" : `Score ${Math.round(s.score)}`,
       );
       const desc = el("span", "strategy-desc", s.description || `Candidate strategy #${s.attempt}`);
       if (s.description) desc.title = s.description;
       row.append(badge, desc);
       if (s.script_id) {
-        row.append(el("span", "saved-tag", "Saved ✓"));
+        row.append(el("span", "saved-tag", "Saved to Vela"));
       } else if (s.handed_back) {
         row.append(el("span", "saved-tag", "Selected"));
       }
       list.append(row);
     }
-    root.append(list);
+    tableSection.append(list);
   } else if (loop.active) {
     const empty = el("div", "empty-run");
-    empty.append(el("span", "spinner"), el("span", undefined, "Quant is writing and backtesting candidate strategies on LuxAlgo's servers…"));
-    root.append(empty);
+    empty.append(el("span", "spinner"), el("span", undefined, "Quant is writing and backtesting candidate strategies on LuxAlgo's servers."));
+    tableSection.append(empty);
   } else {
     const empty = el("div", "empty-run");
     empty.append(el("span", undefined, "No attempt reached a completed backtest in this loop."));
-    root.append(empty);
+    tableSection.append(empty);
   }
+  root.append(tableSection);
 
-  // Closing summary once ended
   if (!loop.active && loop.summary) {
     root.append(el("div", "summary-box", loop.summary));
   }
 
-  // Footer
-  const footer = el("div", "footer");
   const captionText = loop.active
     ? document.hidden
       ? "Paused while tab is hidden"
-      : "Auto-refreshing every 12s"
-    : "Loop finished · Historical simulation";
-  footer.append(el("span", "caption", captionText));
-  if (loop.report_url) {
-    const cta = el("button", "btn btn-primary", "Open Loop Report in Vela");
-    cta.type = "button";
-    cta.append(arrowIcon());
-    cta.addEventListener("click", () => void openExternal(loop.report_url!));
-    footer.append(cta);
-  }
-  root.append(footer);
+      : "Auto-refreshing every 12s · Historical simulation, not trading advice."
+    : "Loop finished · Historical simulation, not trading advice.";
+  root.append(buildFooter(captionText));
 }
 
 function handleResult(result: { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean }) {
@@ -507,7 +538,6 @@ function handleResult(result: { structuredContent?: unknown; content?: Array<{ t
     return;
   }
 
-  // Plan permission refusal (403 from app -> auth wrapper text with /account/plan)
   if (result.isError && text && (/account\/plan|Ultimate and Ultra|plan does not include/i.test(text) || data.upgrade_url)) {
     renderUpgrade(data.upgrade_url || UPGRADE_URL, text);
     return;
@@ -521,7 +551,6 @@ function handleResult(result: { structuredContent?: unknown; content?: Array<{ t
     return;
   }
 
-  // Initial quant_start_backtest_loop payload (no strategies array yet)
   if (data.loop_id) {
     const active = data.running === true || data.status === "running" || data.status === "paused_budget";
     currentLoop = {
@@ -556,12 +585,15 @@ app.ontoolresult = (result) => {
 
 app.onhostcontextchanged = (ctx: Partial<McpUiHostContext>) => {
   if (ctx.theme === "light" || ctx.theme === "dark") applyTheme(ctx.theme);
+  if (ctx.displayMode) applyDisplayMode(ctx.displayMode);
 };
 
-// Preview event hook for local visual verification in headless browsers.
 window.addEventListener("vela:preview", (event) => {
-  const detail = (event as CustomEvent<{ theme?: string; result?: Parameters<typeof handleResult>[0]; loading?: boolean }>).detail;
+  const detail = (
+    event as CustomEvent<{ theme?: string; displayMode?: string; result?: Parameters<typeof handleResult>[0]; loading?: boolean }>
+  ).detail;
   if (detail?.theme) applyTheme(detail.theme);
+  if (detail?.displayMode) applyDisplayMode(detail.displayMode);
   if (detail?.loading) renderLoading();
   else if (detail?.result) handleResult(detail.result);
 });
@@ -577,6 +609,7 @@ void app
     connected = true;
     const ctx = app.getHostContext();
     if (ctx?.theme) applyTheme(ctx.theme);
+    if (ctx?.displayMode) applyDisplayMode(ctx.displayMode);
     if (currentLoop?.active && currentLoop.attempts === undefined) {
       void pollOnce();
     }
