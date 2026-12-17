@@ -7,6 +7,10 @@
   is hidden (`document.hidden`). Zero external network requests.
 */
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import {
+  applyHostContext, el, formatTimeframeShort, icon, linkButton, safeUrl, svgEl, velaMark,
+  UPGRADE_URL, USAGE_URL, type ToolResult, type WidgetIcon,
+} from "../widget";
 
 type LoopStrategyRef = {
   id: string;
@@ -31,7 +35,6 @@ type LoopInfoPayload = {
   report_url?: string;
   status_reason?: string | null;
   summary?: string | null;
-  best_strategy_id?: string | null;
   strategies?: LoopStrategyRef[];
 };
 
@@ -49,17 +52,6 @@ type LoopResultPayload = {
 };
 
 const POLL_MS = 12_000;
-const USAGE_URL = "https://app.luxalgo.com/account/usage";
-const UPGRADE_URL = "https://app.luxalgo.com/account/plan";
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-// Official Vela Morning Star V paths (matches LuxAlgo/app logos/vela.tsx)
-const VELA_V_PATHS = [
-  "M0 -140L32.91 -140L77.52 -62.73L61.06 -34.24Z",
-  "M161.66 -140L128.75 -140L84.14 -62.73L100.59 -34.24Z",
-  "M80.83 -52.04L95.85 -26.02L80.83 0L65.81 -26.02Z",
-];
-
 const root = document.getElementById("root")!;
 const app = new App(
   { name: "LuxAlgo Vela Backtest Loop", version: "1.1.0" },
@@ -68,95 +60,10 @@ const app = new App(
 
 let currentLoop: LoopInfoPayload | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
-let pollingInFlight = false;
+let syncing: LoopInfoPayload | null = null;
+let stale = false;
+let showAll = false;
 let connected = false;
-
-function applyTheme(theme: string | undefined) {
-  document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
-}
-
-function applyDisplayMode(mode: string | undefined) {
-  if (mode === "inline" || mode === "fullscreen" || mode === "pip") {
-    document.documentElement.dataset.displayMode = mode;
-  }
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function svgEl<K extends keyof SVGElementTagNameMap>(
-  tag: K,
-  attrs: Record<string, string | number> = {},
-): SVGElementTagNameMap[K] {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    node.setAttribute(k, String(v));
-  }
-  return node;
-}
-
-function velaMarkSvg(): SVGSVGElement {
-  const svg = svgEl("svg", { viewBox: "0 -142 161.66 148", "aria-hidden": "true" });
-  const g = svgEl("g", { fill: "currentColor" });
-  for (const d of VELA_V_PATHS) g.append(svgEl("path", { d }));
-  svg.append(g);
-  return svg;
-}
-
-function velaMark(): HTMLElement {
-  const wrap = el("span", "vela-mark");
-  wrap.append(velaMarkSvg());
-  return wrap;
-}
-
-function externalIcon(): SVGSVGElement {
-  const svg = svgEl("svg", { width: 12, height: 12, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" });
-  svg.append(
-    svgEl("path", {
-      d: "M6.5 3.5H3.5A1.5 1.5 0 0 0 2 5v7.5A1.5 1.5 0 0 0 3.5 14H11a1.5 1.5 0 0 0 1.5-1.5v-3M9.5 2H14m0 0v4.5M14 2L7.5 8.5",
-      stroke: "currentColor",
-      "stroke-width": "1.5",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-    }),
-  );
-  return svg;
-}
-
-async function openExternal(url: string) {
-  try {
-    const res = await app.openLink({ url });
-    if (!res.isError) return;
-  } catch {
-    // fall through
-  }
-  const openai = (window as unknown as { openai?: { openExternal?: (args: { href: string }) => void } }).openai;
-  if (typeof openai?.openExternal === "function") {
-    try {
-      openai.openExternal({ href: url });
-      return;
-    } catch {
-      // fall through
-    }
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
-}
-
-function formatTf(minutes: number): string {
-  if (minutes === 1440) return "1D";
-  if (minutes === 10080) return "1W";
-  if (minutes > 1440 && minutes % 1440 === 0) return `${minutes / 1440}D`;
-  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}H`;
-  return `${minutes}M`;
-}
 
 function formatDuration(seconds: number | undefined): string {
   if (seconds === undefined || !Number.isFinite(seconds)) return "—";
@@ -164,39 +71,77 @@ function formatDuration(seconds: number | undefined): string {
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
   const secs = s % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
   if (mins > 0) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
   return `${secs}s`;
 }
 
-function statusMeta(status: string): { label: string; cls: string; live: boolean } {
-  switch (status) {
-    case "running":
-      return { label: "Running", cls: "pos", live: true };
-    case "paused_budget":
-      return { label: "Paused · Usage Limit", cls: "warn", live: false };
-    case "succeeded":
-      return { label: "Completed", cls: "pos", live: false };
-    case "timed_out":
-      return { label: "Time Limit Reached", cls: "", live: false };
-    case "stuck":
-      return { label: "Ended Early", cls: "", live: false };
-    case "cancelled":
-      return { label: "Stopped", cls: "", live: false };
-    case "failed":
-      return { label: "Failed", cls: "neg", live: false };
-    default:
-      return { label: status || "Active", cls: "", live: false };
+const statuses: Record<string, [string, string, WidgetIcon | undefined]> = {
+  running: ["Running", "running", undefined],
+  paused_budget: ["Paused", "warn", "pause"],
+  succeeded: ["Completed", "complete", "check"],
+  timed_out: ["Time limit reached", "warn", "timer"],
+  stuck: ["Ended early", "warn", "minus"],
+  cancelled: ["Stopped", "", "minus"],
+  failed: ["Failed", "error", "warning"],
+};
+
+function header(status: string, loop?: LoopInfoPayload) {
+  const bar = el("header", "topbar");
+  const title = el("div", "title");
+  title.append(el("h1", undefined, "Quant Backtest Loop"));
+  const markets = Array.isArray(loop?.markets)
+    ? loop.markets.filter((m) => m?.ticker && Number.isFinite(m.timeframe))
+    : [];
+  if (markets.length) {
+    const symbols = el("div", "markets");
+    for (const m of markets) {
+      const market = el("span", undefined, m.ticker);
+      market.append(el("span", "tf", ` ${formatTimeframeShort(m.timeframe)}`));
+      symbols.append(market);
+    }
+    title.append(symbols);
   }
+  bar.append(velaMark(), title);
+  if (status) {
+    const [label, cls, glyph] = Object.hasOwn(statuses, status) ? statuses[status] : [status, "", undefined];
+    const pill = el("span", `status ${cls}`);
+    pill.setAttribute("role", "status");
+    if (glyph) pill.append(icon(glyph, 13));
+    else if (status === "running" && !stale) pill.append(el("span", "pulse"));
+    pill.append(label);
+    bar.append(pill);
+  }
+  return bar;
 }
 
-function buildFooter(captionText: string): HTMLElement {
-  const footer = el("footer", "footer");
-  footer.append(el("span", undefined, captionText));
-  const brand = el("span", "footer-brand");
-  brand.append(velaMarkSvg(), document.createTextNode("Vela by LuxAlgo"));
-  footer.append(brand);
-  return footer;
+function footer(loop?: LoopInfoPayload) {
+  const bar = el("footer", "footer");
+  const copy = el("div", "fine");
+  const meta = el("div", "meta");
+  if (loop?.active) {
+    const update = el("div", stale ? "warn freshness" : "freshness");
+    update.append(
+      icon(stale ? "warning" : "attempts", 13),
+      document.hidden ? "Updates paused" : !connected ? "Last reported status" :
+        stale ? "Refresh failed. Retrying in 12s." : "Updates every 12s",
+    );
+    meta.append(update);
+  }
+  if (loop) {
+    const id = el("details", "loop-id");
+    const toggle = el("summary", undefined, "Loop ID");
+    toggle.dataset.focus = "loop-id";
+    toggle.append(icon("chevron", 12));
+    id.append(toggle, el("code", undefined, loop.id));
+    meta.append(id);
+    copy.append(meta);
+  }
+  copy.append(el("span", undefined, "Historical simulation, not trading advice."));
+  bar.append(copy);
+  const url = safeUrl(loop?.report_url);
+  if (url) bar.append(linkButton(app, "Open loop report", url));
+  return bar;
 }
 
 function stopPolling() {
@@ -208,410 +153,358 @@ function stopPolling() {
 
 function schedulePoll(delayMs = POLL_MS) {
   stopPolling();
-  if (!currentLoop?.active || !currentLoop.id) return;
-  if (document.hidden) return;
-  pollTimer = setTimeout(() => {
-    void pollOnce();
-  }, delayMs);
+  if (!currentLoop?.active || !currentLoop.id || document.hidden || !connected) return;
+  pollTimer = setTimeout(() => void pollOnce(), delayMs);
 }
 
 async function pollOnce() {
-  if (!currentLoop?.active || !currentLoop.id || pollingInFlight || document.hidden || !connected) return;
-  pollingInFlight = true;
+  const requested = currentLoop;
+  if (!requested?.active || !requested.id || syncing === requested || document.hidden || !connected) return;
+  stopPolling();
+  syncing = requested;
   try {
     const res = await app.callServerTool({
       name: "quant_loop_sync",
-      arguments: { loop_id: currentLoop.id },
+      arguments: { loop_id: requested.id },
     });
-    const payload = (res.structuredContent ?? {}) as LoopResultPayload;
-    if (payload.loop) {
-      currentLoop = payload.loop;
-      renderLoop(currentLoop);
-    }
+    // A new tool result, cancellation or loading state supersedes the request.
+    if (currentLoop !== requested) return;
+    const payload = res.structuredContent as LoopResultPayload | undefined;
+    if (res.isError || !payload?.loop || payload.loop.id !== requested.id) throw new Error("Loop status unavailable");
+    showLoop(payload.loop);
   } catch {
-    // Keep last known state and retry next interval unless hidden/stopped.
-  } finally {
-    pollingInFlight = false;
-    if (currentLoop?.active && !document.hidden) {
-      schedulePoll(POLL_MS);
+    if (currentLoop === requested) {
+      stale = true;
+      renderLoop(requested);
+      schedulePoll();
     }
+  } finally {
+    if (syncing === requested) syncing = null;
   }
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    stopPolling();
-    if (currentLoop) renderLoop(currentLoop);
-  } else if (currentLoop?.active) {
+  if (document.hidden) stopPolling();
+  if (currentLoop?.active) {
     renderLoop(currentLoop);
-    void pollOnce();
+    if (!document.hidden) void pollOnce();
   }
 });
 
+function reset() {
+  stopPolling();
+  currentLoop = null;
+  stale = false;
+  showAll = false;
+}
+
 function renderLoading() {
-  root.replaceChildren();
-  const topbar = el("header", "topbar");
-  const left = el("div", "topbar-left");
-  left.append(velaMark());
-  const block = el("div", "title-block");
-  block.append(el("h1", "title", "Quant Backtest Loop"), el("span", "subline", "Loading autonomous search status"));
-  left.append(block);
-  topbar.append(left, el("span", "status-pill", "Loading"));
-  root.append(topbar);
-
-  const body = el("div", "content-body");
-  const s1 = el("div", "skel");
-  s1.style.height = "56px";
-  const s2 = el("div", "skel");
-  s2.style.height = "120px";
-  body.append(s1, s2);
-  root.append(body, buildFooter("Vela by LuxAlgo"));
+  reset();
+  const body = el("div", "hero loading");
+  body.setAttribute("role", "status");
+  body.append(el("span", "spinner"), "Loading loop status");
+  root.replaceChildren(header(""), body);
 }
 
-function renderUpgrade(upgradeUrl: string, message?: string) {
-  stopPolling();
-  currentLoop = null;
-  root.replaceChildren();
-
-  const topbar = el("header", "topbar");
-  const left = el("div", "topbar-left");
-  left.append(velaMark());
-  const block = el("div", "title-block");
-  block.append(el("h1", "title", "Autonomous Backtest Loops"), el("span", "subline", "Ultimate and Ultra Plans"));
-  left.append(block);
-  topbar.append(left, el("span", "status-pill", "Plan Required"));
-  root.append(topbar);
-
-  const body = el("div", "content-body");
-  const box = el("div", "paywall-box");
-  box.append(
-    el("h2", "paywall-title", "Upgrade to run autonomous Backtest Loops"),
-    el(
-      "p",
-      "paywall-desc",
-      message ||
-        "Backtest Loops run continuously on LuxAlgo's servers to write, test, and verify Pine Script® strategies against your exact criteria. Upgrade to Ultimate or Ultra to unlock them.",
-    ),
-  );
-  const actions = el("div", "actions");
-  const cta = el("button", "btn btn-primary", "Upgrade to Ultimate / Ultra");
-  cta.type = "button";
-  cta.append(externalIcon());
-  cta.addEventListener("click", () => void openExternal(upgradeUrl));
-  actions.append(cta);
-  box.append(actions);
-  body.append(box);
-  root.append(body, buildFooter("Historical simulation, not trading advice."));
+function renderNotice(kind: "plan" | "usage" | "error", data: LoopResultPayload, message?: string) {
+  reset();
+  const body = el("section", "hero notice");
+  body.setAttribute("role", "alert");
+  const glyph = el("div", kind === "error" ? "notice-icon error" : "notice-icon warn");
+  glyph.append(icon(kind === "plan" ? "lock" : kind === "usage" ? "pause" : "warning", 22));
+  const copy = el("div", "notice-copy");
+  const title = kind === "plan" ? "Backtest Loops require Ultimate or Ultra" :
+    kind === "usage" ? "Quant usage limit reached" : "Loop unavailable";
+  copy.append(el("h2", undefined, title));
+  if (kind === "error") {
+    copy.append(el("p", undefined, message || "Ask for the loop status again."));
+  } else {
+    const plans = safeUrl(data.upgrade_url) ?? UPGRADE_URL;
+    const actions = el("div", "actions");
+    if (kind === "usage") {
+      const resetAt = data.resets_at ? new Date(data.resets_at) : undefined;
+      const windowName = data.window === "weekly" ? "weekly " : data.window === "session" ? "session " : "";
+      const desc = resetAt && Number.isFinite(resetAt.getTime())
+        ? `Your ${windowName}usage resets ${resetAt.toLocaleString(undefined, {
+            month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+          })}. Add extra usage to continue now.`
+        : "Add extra usage or upgrade your plan to continue.";
+      copy.append(el("p", undefined, desc));
+      actions.append(linkButton(app, "Add extra usage", safeUrl(data.usage_url) ?? USAGE_URL), linkButton(app, "Upgrade plan", plans, false));
+    } else {
+      copy.append(el("p", undefined, "Quant writes and backtests strategies against your criteria on each market."));
+      actions.append(linkButton(app, "Compare plans", plans));
+    }
+    copy.append(actions);
+  }
+  body.append(glyph, copy);
+  root.replaceChildren(header(""), body, footer());
 }
 
-function renderPaywall(data: LoopResultPayload, message?: string) {
-  stopPolling();
-  currentLoop = null;
-  root.replaceChildren();
-
-  const topbar = el("header", "topbar");
-  const left = el("div", "topbar-left");
-  left.append(velaMark());
-  const block = el("div", "title-block");
-  block.append(
-    el("h1", "title", data.error_code === "usage_limit_reached" ? "Quant Usage Limit Reached" : "Out of Quant Usage"),
-    el("span", "subline", "Quant Backtest Loop"),
-  );
-  left.append(block);
-  topbar.append(left, el("span", "status-pill warn", "Usage Limit"));
-  root.append(topbar);
-
-  const body = el("div", "content-body");
-  const box = el("div", "paywall-box");
-  box.style.borderColor = "var(--warn-border)";
-  box.append(
-    el("h2", "paywall-title", "Add usage to continue running Backtest Loops"),
-    el("p", "paywall-desc", message || "Add extra usage or upgrade your plan to continue running autonomous Backtest Loops."),
-  );
-  const actions = el("div", "actions");
-  const usageBtn = el("button", "btn btn-primary", "Add Extra Usage");
-  usageBtn.type = "button";
-  usageBtn.append(externalIcon());
-  usageBtn.addEventListener("click", () => void openExternal(data.usage_url || USAGE_URL));
-
-  const upgradeBtn = el("button", "btn", "Upgrade Plan");
-  upgradeBtn.type = "button";
-  upgradeBtn.addEventListener("click", () => void openExternal(data.upgrade_url || UPGRADE_URL));
-
-  actions.append(usageBtn, upgradeBtn);
-  box.append(actions);
-  body.append(box);
-  root.append(body, buildFooter("Historical simulation, not trading advice."));
+function count(value: number | undefined) {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function renderError(message: string) {
-  stopPolling();
-  currentLoop = null;
-  root.replaceChildren();
+// The loop's strategy target and its time limit are independent. A full
+// time meter never implies the target was met, or that any strategy passed.
+function targetDial(loop: LoopInfoPayload) {
+  const found = count(loop.strategies_found);
+  const goal = count(loop.strategies_required);
+  const pct = found !== undefined && goal ? Math.min(1, found / goal) : undefined;
+  const dial = el("div", "dial");
+  const svg = svgEl("svg", { viewBox: "0 0 110 110", fill: "none", "aria-hidden": "true" });
+  const arc = { cx: 55, cy: 55, r: 49, pathLength: 100, transform: "rotate(126 55 55)" };
+  svg.append(svgEl("circle", { ...arc, stroke: "var(--border-strong)", "stroke-width": 5, "stroke-dasharray": "80 100" }));
+  if (pct !== undefined) {
+    svg.append(svgEl("circle", {
+      ...arc, stroke: "var(--flare)", "stroke-width": 5, "stroke-dasharray": `${80 * pct} 100`,
+    }));
+    const angle = (126 + 288 * pct) * Math.PI / 180;
+    svg.append(svgEl("circle", {
+      cx: 55 + 49 * Math.cos(angle), cy: 55 + 49 * Math.sin(angle),
+      r: 3.5, fill: "var(--flare)", stroke: "var(--bg)", "stroke-width": 1,
+    }));
+  }
+  svg.append(svgEl("circle", {
+    ...arc, r: 42, stroke: "var(--muted)", opacity: 0.7, "stroke-width": 3.5, "stroke-dasharray": "0.42 2.08",
+  }));
+  const value = el("span", "fraction", String(found ?? "—"));
+  if (goal) value.append(el("span", undefined, `/${goal}`));
+  const label = el("span", "dial-label", "Found");
+  const target = icon("target", 15);
+  target.classList.add("target");
+  dial.append(svg, value, label, target);
+  dial.setAttribute("role", "img");
+  dial.setAttribute("aria-label", found === undefined ? "Strategy count unavailable" :
+    `${found}${goal ? ` of ${goal}` : ""} strategies found`);
+  return dial;
+}
 
-  const topbar = el("header", "topbar");
-  const left = el("div", "topbar-left");
-  left.append(velaMark());
-  const block = el("div", "title-block");
-  block.append(el("h1", "title", "Quant Backtest Loop"), el("span", "subline", "Unavailable"));
-  left.append(block);
-  topbar.append(left, el("span", "status-pill neg", "Error"));
-  root.append(topbar);
+function metric(label: string, glyph: WidgetIcon, value: string, limit?: string) {
+  const metric = el("div");
+  const name = el("dt", undefined, label);
+  name.prepend(icon(glyph));
+  const amount = el("dd", undefined, value);
+  if (limit) amount.append(el("span", "limit", ` / ${limit}`));
+  metric.append(name, amount);
+  return metric;
+}
 
-  const body = el("div", "content-body");
-  const box = el("div", "paywall-box");
-  box.style.borderColor = "var(--neg-border)";
-  box.append(el("h2", "paywall-title", "Backtest Loop Unavailable"), el("p", "paywall-desc", message));
-  body.append(box);
-  root.append(body, buildFooter("Historical simulation, not trading advice."));
+function progress(loop: LoopInfoPayload) {
+  const box = el("section", "hero progress");
+  box.setAttribute("aria-label", "Loop progress");
+  const body = el("div", "telemetry");
+  const metrics = el("dl");
+  const elapsed = count(loop.active_seconds);
+  const limit = count(loop.time_limit_seconds);
+  metrics.append(
+    metric("Attempts", "attempts", String(count(loop.attempts) ?? "—")),
+    metric("Active time", "timer", formatDuration(elapsed), limit ? formatDuration(limit) : undefined),
+  );
+  body.append(metrics);
+  if (elapsed !== undefined && limit) {
+    const percent = Math.min(100, (elapsed / limit) * 100);
+    const time = el("div", "time");
+    const text = percent > 0 && percent < 1 ? "<1%" : `${Math.floor(percent)}%`;
+    const track = el("div", "time-track");
+    track.setAttribute("aria-hidden", "true");
+    const fill = el("div");
+    fill.style.width = `${percent}%`;
+    track.append(fill);
+    time.append(track, el("span", undefined, `${text} of time used`));
+    body.append(time);
+  }
+  box.append(targetDial(loop), body);
+  return box;
+}
+
+function noticeBar(loop: LoopInfoPayload) {
+  const paused = loop.status === "paused_budget";
+  const bar = el("div", `notice-bar${paused ? " warn" : ""}`);
+  bar.append(icon(paused ? "pause" : "warning", 16), el("span", undefined, loop.status_reason ||
+    "Quant paused this loop at your usage limit. Add extra usage to resume."));
+  if (paused) bar.append(linkButton(app, "Add extra usage", USAGE_URL, false));
+  return bar;
+}
+
+function strategyRow(s: LoopStrategyRef, rank: number) {
+  const item = el("li");
+  const row = el("details", "strategy");
+  const summary = el("summary");
+  summary.dataset.focus = `strategy-${s.id}`;
+  const passed = s.meets_every_criterion === true;
+  const label = el("span", "strategy-name");
+  label.append(el("strong", undefined, s.description || `Strategy from attempt ${s.attempt}`));
+  const info = el("span", "strategy-meta");
+  const verdict = el("span", passed ? "verdict pass" : "verdict", passed ? "Passed" : "Missed");
+  verdict.prepend(icon(passed ? "check" : "minus", 12));
+  info.append(verdict, el("span", "attempt", `Attempt ${s.attempt}`));
+  if (s.script_id || s.handed_back) {
+    const saved = el("span", "saved", s.script_id ? "Saved to Vela" : "Selected");
+    saved.prepend(icon("bookmark", 12));
+    info.append(saved);
+  }
+  label.append(info);
+
+  // In-sample 100 can still fail on held-out data. Always show the separate verdict.
+  const score = count(s.score);
+  const validScore = score !== undefined && score <= 100;
+  const cell = el("span", "score");
+  const track = el("span", "score-track");
+  track.setAttribute("aria-hidden", "true");
+  if (validScore) {
+    const fill = el("span", passed ? "pass" : "");
+    fill.style.width = `${score}%`;
+    track.append(fill);
+  }
+  const reading = validScore ? String(score) : "—";
+  cell.append(track, el("span", undefined, reading));
+  cell.setAttribute("role", "img");
+  cell.setAttribute("aria-label", validScore ? `In-sample score ${reading} out of 100` : "In-sample score unavailable");
+  summary.append(el("span", "rank", String(rank).padStart(2, "0")), label, cell, icon("chevron"));
+  const detail = el("div", "strategy-detail");
+  detail.append(
+    el("p", undefined, passed
+      ? "Met every criterion on all markets, including any held-out data."
+      : "Missed at least one criterion across the full test."),
+    el("div", "strategy-id", `Strategy ID · ${s.id}`),
+  );
+  row.append(summary, detail);
+  item.append(row);
+  return item;
+}
+
+const INLINE_ROWS = 4;
+
+function ranking(loop: LoopInfoPayload) {
+  const section = el("section", "ranking");
+  const strategies = Array.isArray(loop.strategies) ? loop.strategies.filter((s) => s?.id) : [];
+  if (!strategies.length) {
+    const waiting = loop.active && loop.status !== "paused_budget" && !stale;
+    const empty = el("div", "empty");
+    const caption = waiting ? "Waiting for the first completed backtest." :
+      loop.strategies?.length === 0 && !loop.strategies_found ? "No completed backtests in this loop." :
+        "No strategy details available yet.";
+    empty.append(waiting ? el("span", "spinner") : icon("search", 18), caption);
+    section.append(empty);
+    return section;
+  }
+  const head = el("div", "rank-head");
+  head.append(el("h2", undefined, "Ranked strategies"), el("span", undefined, "In-sample score"));
+  section.append(head);
+  const list = el("ol");
+  const limit = showAll ? strategies.length : INLINE_ROWS;
+  strategies.slice(0, limit).forEach((s, index) => list.append(strategyRow(s, index + 1)));
+  section.append(list);
+  if (strategies.length > INLINE_ROWS) {
+    const toggle = el("button", "expand", showAll ? "Show fewer" : `Show ${strategies.length - INLINE_ROWS} more`);
+    toggle.type = "button";
+    toggle.dataset.focus = "expand";
+    toggle.setAttribute("aria-expanded", String(showAll));
+    toggle.append(icon("chevron"));
+    toggle.addEventListener("click", () => {
+      showAll = !showAll;
+      renderLoop(loop);
+    });
+    section.append(toggle);
+  }
+  return section;
 }
 
 function renderLoop(loop: LoopInfoPayload) {
-  root.replaceChildren();
-  const meta = statusMeta(loop.status);
-
-  // 1. Terminal Header
-  const topbar = el("header", "topbar");
-  const left = el("div", "topbar-left");
-  left.append(velaMark());
-  const block = el("div", "title-block");
-  const line = el("div", "title-line");
-  line.append(el("h1", "title", "Quant Backtest Loop"));
-  if (loop.markets && loop.markets.length > 0) {
-    for (const m of loop.markets.slice(0, 4)) {
-      line.append(el("span", "ticker-tag", `${m.ticker} · ${formatTf(m.timeframe)}`));
-    }
+  // Keep the focused control and expanded strategies through every refresh,
+  // even when Quant has moved a candidate to a different rank.
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.focus;
+  const expanded = new Set(Array.from(root.querySelectorAll("details[open] > summary"), (node) =>
+    (node as HTMLElement).dataset.focus));
+  const nodes = [header(loop.status, loop)];
+  if (loop.attempts !== undefined || loop.strategies_required !== undefined || loop.active_seconds !== undefined) {
+    nodes.push(progress(loop));
   }
-  block.append(line, el("span", "subline", `Loop ${loop.id}`));
-  left.append(block);
-
-  const right = el("div", "topbar-right");
-  const statusPill = el("span", `status-pill${meta.cls ? ` ${meta.cls}` : ""}`);
-  if (meta.live) statusPill.append(el("span", "live-dot"));
-  statusPill.append(document.createTextNode(meta.label));
-  right.append(statusPill);
-  if (loop.report_url) {
-    const cta = el("button", "btn btn-primary", "Open Loop Report");
-    cta.type = "button";
-    cta.append(externalIcon());
-    cta.addEventListener("click", () => void openExternal(loop.report_url!));
-    right.append(cta);
+  const summaryText = typeof loop.summary === "string" ? loop.summary : "";
+  if (loop.status === "paused_budget" || (loop.status_reason && !summaryText.includes(loop.status_reason))) {
+    nodes.push(noticeBar(loop));
   }
-  topbar.append(left, right);
-  root.append(topbar);
-
-  // 2. Telemetry Strip
-  const strip = el("section", "kpi-strip");
-
-  const c1 = el("div", "kpi-cell");
-  c1.append(
-    el("span", "kpi-label", "Attempts"),
-    el("span", "kpi-val", loop.attempts !== undefined ? String(loop.attempts) : "Starting"),
-  );
-
-  const found = loop.strategies_found;
-  const req = loop.strategies_required;
-  const c2 = el("div", "kpi-cell");
-  c2.append(el("span", "kpi-label", "Strategies Found"));
-  const foundVal = el("span", `kpi-val${found !== undefined && req !== undefined && found >= req && req > 0 ? " tone-pos" : ""}`);
-  if (found !== undefined && req !== undefined) {
-    foundVal.append(document.createTextNode(String(found)), el("span", "dim", ` / ${req}`));
-  } else {
-    foundVal.textContent = "—";
+  nodes.push(ranking(loop));
+  if (!loop.active && summaryText) {
+    const summary = el("details", "summary");
+    const label = el("summary", undefined, "Quant summary");
+    label.dataset.focus = "summary";
+    label.append(icon("chevron"));
+    summary.append(label, el("p", undefined, summaryText));
+    nodes.push(summary);
   }
-  c2.append(foundVal);
-
-  const c3 = el("div", "kpi-cell");
-  c3.append(el("span", "kpi-label", "Elapsed Time"));
-  const elapsedVal = el("span", "kpi-val");
-  if (loop.active_seconds !== undefined && loop.time_limit_seconds !== undefined) {
-    elapsedVal.append(
-      document.createTextNode(formatDuration(loop.active_seconds)),
-      el("span", "dim", ` / ${formatDuration(loop.time_limit_seconds)}`),
-    );
-  } else {
-    elapsedVal.textContent = loop.active ? "Running" : "—";
+  nodes.push(footer(loop));
+  root.replaceChildren(...nodes);
+  for (const control of root.querySelectorAll<HTMLElement>("[data-focus]")) {
+    const key = control.dataset.focus;
+    if (expanded.has(key) && control.parentElement instanceof HTMLDetailsElement) control.parentElement.open = true;
+    if (focused === key) control.focus({ preventScroll: true });
   }
-  c3.append(elapsedVal);
-
-  strip.append(c1, c2, c3);
-  root.append(strip);
-
-  // 3. Budget Progress Bar
-  const pct =
-    loop.active_seconds !== undefined && loop.time_limit_seconds && loop.time_limit_seconds > 0
-      ? Math.min(100, Math.max(loop.active ? 4 : 0, (loop.active_seconds / loop.time_limit_seconds) * 100))
-      : loop.active
-        ? 8
-        : 100;
-
-  const prog = el("div", "progress-strip");
-  const progHead = el("div", "progress-head");
-  progHead.append(
-    el("span", undefined, loop.active ? "Search time budget" : "Total search duration"),
-    el("span", undefined, `${Math.round(pct)}%`),
-  );
-  const track = el("div", "progress-track");
-  const fill = el("div", `progress-fill${loop.status === "running" ? " running" : ""}`);
-  fill.style.width = `${pct.toFixed(1)}%`;
-  track.append(fill);
-  prog.append(progHead, track);
-  root.append(prog);
-
-  if (loop.status === "paused_budget") {
-    const notice = el("div", "notice-bar");
-    notice.append(
-      el(
-        "span",
-        "notice-text",
-        loop.status_reason || "This loop paused because your Quant usage reached its limit. Add extra usage to resume.",
-      ),
-    );
-    const addBtn = el("button", "btn btn-primary btn-sm", "Add Extra Usage");
-    addBtn.type = "button";
-    addBtn.append(externalIcon());
-    addBtn.addEventListener("click", () => void openExternal(USAGE_URL));
-    notice.append(addBtn);
-    root.append(notice);
-  }
-
-  // 4. Ranked Strategies Table
-  const tableSection = el("section", "table-section");
-  const strategies = loop.strategies ?? [];
-  const head = el("div", "section-head");
-  head.append(
-    el("span", undefined, "Ranked Strategies"),
-    el("span", undefined, strategies.length > 0 ? `Top ${Math.min(strategies.length, 10)} of ${strategies.length}` : "Waiting for backtests"),
-  );
-  tableSection.append(head);
-
-  if (strategies.length > 0) {
-    const list = el("ul", "strategy-list");
-    for (const s of strategies.slice(0, 10)) {
-      const row = el("li", "strategy-row");
-      row.append(el("span", "attempt-num", `#${s.attempt}`));
-      const badge = el(
-        "span",
-        `verdict-badge${s.meets_every_criterion ? " pass" : ""}`,
-        s.meets_every_criterion ? "PASS" : `Score ${Math.round(s.score)}`,
-      );
-      const desc = el("span", "strategy-desc", s.description || `Candidate strategy #${s.attempt}`);
-      if (s.description) desc.title = s.description;
-      row.append(badge, desc);
-      if (s.script_id) {
-        row.append(el("span", "saved-tag", "Saved to Vela"));
-      } else if (s.handed_back) {
-        row.append(el("span", "saved-tag", "Selected"));
-      }
-      list.append(row);
-    }
-    tableSection.append(list);
-  } else if (loop.active) {
-    const empty = el("div", "empty-run");
-    empty.append(el("span", "spinner"), el("span", undefined, "Quant is writing and backtesting candidate strategies on LuxAlgo's servers."));
-    tableSection.append(empty);
-  } else {
-    const empty = el("div", "empty-run");
-    empty.append(el("span", undefined, "No attempt reached a completed backtest in this loop."));
-    tableSection.append(empty);
-  }
-  root.append(tableSection);
-
-  if (!loop.active && loop.summary) {
-    root.append(el("div", "summary-box", loop.summary));
-  }
-
-  const captionText = loop.active
-    ? document.hidden
-      ? "Paused while tab is hidden"
-      : "Auto-refreshing every 12s · Historical simulation, not trading advice."
-    : "Loop finished · Historical simulation, not trading advice.";
-  root.append(buildFooter(captionText));
 }
 
-function handleResult(result: { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean }) {
+function showLoop(loop: LoopInfoPayload, delayMs = POLL_MS) {
+  if (loop.id !== currentLoop?.id) showAll = false;
+  currentLoop = loop;
+  stale = false;
+  renderLoop(loop);
+  schedulePoll(delayMs);
+}
+
+function handleResult(result: ToolResult) {
   const data = (result.structuredContent ?? {}) as LoopResultPayload;
-  const text = result.content?.find((c) => c.type === "text")?.text;
-
+  const text = Array.isArray(result.content) ? result.content.find((c) => c?.type === "text")?.text : undefined;
   if (data.error_code === "usage_limit_reached" || data.error_code === "insufficient_usage") {
-    renderPaywall(data, text);
-    return;
-  }
-
-  if (result.isError && text && (/account\/plan|Ultimate and Ultra|plan does not include/i.test(text) || data.upgrade_url)) {
-    renderUpgrade(data.upgrade_url || UPGRADE_URL, text);
-    return;
-  }
-
-  if (data.loop) {
-    currentLoop = data.loop;
-    renderLoop(currentLoop);
-    if (currentLoop.active) schedulePoll(POLL_MS);
-    else stopPolling();
-    return;
-  }
-
-  if (data.loop_id) {
+    renderNotice("usage", data, text);
+  } else if (result.isError) {
+    const plan = /account\/plan|Ultimate and Ultra|plan does not include/i.test(text ?? "") || data.upgrade_url;
+    renderNotice(plan ? "plan" : "error", data, text);
+  } else if (typeof data.loop?.id === "string" && data.loop.id) {
+    showLoop(data.loop);
+  } else if (typeof data.loop_id === "string" && data.loop_id) {
     const active = data.running === true || data.status === "running" || data.status === "paused_budget";
-    currentLoop = {
+    showLoop({
       id: data.loop_id,
       status: data.status ?? (active ? "running" : "cancelled"),
       active,
       report_url: data.report_url,
-    };
-    renderLoop(currentLoop);
-    if (active) schedulePoll(1500);
-    else stopPolling();
-    return;
+    }, 1500);
+  } else {
+    renderNotice("error", data, text);
   }
-
-  if (result.isError) {
-    renderError(text ?? "Could not load backtest loop.");
-    return;
-  }
-
-  renderLoading();
 }
 
 renderLoading();
 
-app.ontoolinput = () => {
-  renderLoading();
-};
+app.ontoolinput = renderLoading;
+app.ontoolcancelled = () => renderNotice("error", {}, "The request was cancelled. Ask for the loop status to check the run.");
+app.ontoolresult = (result) => handleResult(result as ToolResult);
 
-app.ontoolresult = (result) => {
-  handleResult(result as { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean });
-};
-
-app.onhostcontextchanged = (ctx: Partial<McpUiHostContext>) => {
-  if (ctx.theme === "light" || ctx.theme === "dark") applyTheme(ctx.theme);
-  if (ctx.displayMode) applyDisplayMode(ctx.displayMode);
-};
+app.onhostcontextchanged = applyHostContext;
 
 window.addEventListener("vela:preview", (event) => {
   const detail = (
-    event as CustomEvent<{ theme?: string; displayMode?: string; result?: Parameters<typeof handleResult>[0]; loading?: boolean }>
+    event as CustomEvent<Partial<McpUiHostContext> & { result?: ToolResult; loading?: boolean }>
   ).detail;
-  if (detail?.theme) applyTheme(detail.theme);
-  if (detail?.displayMode) applyDisplayMode(detail.displayMode);
-  if (detail?.loading) renderLoading();
-  else if (detail?.result) handleResult(detail.result);
+  if (!detail) return;
+  applyHostContext(detail);
+  if (detail.loading) renderLoading();
+  else if (detail.result) handleResult(detail.result);
 });
 
-const legacyOutput = (window as unknown as { openai?: { toolOutput?: LoopResultPayload } }).openai?.toolOutput;
-if (legacyOutput && typeof legacyOutput === "object") {
-  handleResult({ structuredContent: legacyOutput });
-}
+const legacy = (window as unknown as { openai?: { toolOutput?: LoopResultPayload; theme?: string } }).openai;
+if (legacy?.theme) applyHostContext({ theme: legacy.theme === "light" ? "light" : "dark" });
+if (legacy?.toolOutput && typeof legacy.toolOutput === "object") handleResult({ structuredContent: legacy.toolOutput });
 
 void app
   .connect()
   .then(() => {
     connected = true;
-    const ctx = app.getHostContext();
-    if (ctx?.theme) applyTheme(ctx.theme);
-    if (ctx?.displayMode) applyDisplayMode(ctx.displayMode);
-    if (currentLoop?.active && currentLoop.attempts === undefined) {
-      void pollOnce();
+    applyHostContext(app.getHostContext() ?? {});
+    if (currentLoop?.active) {
+      renderLoop(currentLoop);
+      if (currentLoop.attempts === undefined) void pollOnce();
+      else schedulePoll();
     }
   })
   .catch(() => {

@@ -1,0 +1,116 @@
+/* Shared by the three self-contained MCP Apps. The Vela identity uses
+   warm ink and paper, with a single gold facet on the Morning Star. */
+:root {
+  color-scheme: dark;
+  --bg: #0b0c0e;
+  --surface: #141415;
+  --surface-2: #202124;
+  --surface-hover: #292a2e;
+  --fg: #f3f1ec;
+  --muted: #b3b3b4;
+  --subtle: #98989f;
+  --border: #f3f1ec1c;
+  --border-strong: #f3f1ec38;
+  --grid: #f3f1ec14;
+  --flare: #ffc060;
+  --pos: #21d3a0;
+  --neg: #ff738a;
+  --warn: #ffbc58;
+  --accent: #94afff;
+  --primary: #4265ed;
+  --primary-hover: #3658de;
+  --sim: #a4a7b1;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Liberation Mono", monospace;
+  --pad: 16px;
+  --flare-soft: color-mix(in srgb, var(--flare) 9%, transparent);
+  --flare-border: color-mix(in srgb, var(--flare) 46%, transparent);
+  --pos-soft: color-mix(in srgb, var(--pos) 11%, transparent);
+  --pos-border: color-mix(in srgb, var(--pos) 28%, transparent);
+  --neg-soft: color-mix(in srgb, var(--neg) 11%, transparent);
+  --neg-border: color-mix(in srgb, var(--neg) 28%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, transparent);
+  --warn-border: color-mix(in srgb, var(--warn) 28%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f6f5;
+  --surface: #fff;
+  --surface-2: #eeeef0;
+  --surface-hover: #e4e4e7;
+  --fg: #0a0a0b;
+  --muted: #56565a;
+  --subtle: #65656c;
+  --border: #0a0a0b1c;
+  --border-strong: #0a0a0b38;
+  --grid: #0a0a0b16;
+  --flare: #a05406;
+  --pos: #007652;
+  --neg: #c02246;
+  --warn: #945008;
+  --accent: #3457c4;
+  --sim: #696e7e;
+}
+@media (max-width: 480px) {
+  :root { --pad: 12px; }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  background: none;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color .16s, border-color .16s, color .16s;
+}
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--flare); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.vela-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--fg);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.vela-mark svg { width: 18px; height: 18px; }
+.vela-mark svg path:last-child { fill: var(--flare); }
+.hero {
+  border-top: 1px solid var(--flare-border);
+  background: radial-gradient(ellipse 100% 135% at 16% 0%, var(--flare-soft), transparent 80%);
+}
+.open-vela {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font: 620 12px/1.4 var(--sans);
+  background: var(--fg);
+  color: var(--bg);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.open-vela:hover { background: color-mix(in srgb, var(--fg) 84%, var(--bg)); }
+.open-vela svg { flex: none; width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

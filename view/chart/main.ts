@@ -32,12 +32,14 @@
   latest value (src/tools/chart/numbers.ts).
 */
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import { icon, velaMark } from "../widget.ts";
 import { VelaWorkspace } from "@luxalgo/vela/workspace";
 import { HyperliquidProvider } from "@luxalgo/vela/providers/hyperliquid";
 import { BinanceProvider } from "@luxalgo/vela/providers/binance";
 import {
   DEFAULT_CHART_ORIGIN,
   NATIVE_INDICATORS,
+  TIMEFRAME_KEYS,
   marketWords,
   parseMarket,
   timeframeWords,
@@ -204,6 +206,24 @@ const TappedBinance = tappedProvider(BinanceProvider as unknown as new () => Bar
 // ---------- DOM ----------
 const titleEl = document.getElementById("title")!;
 const statusEl = document.getElementById("status")!;
+const intervalEl = document.getElementById("interval")!;
+const venueEl = document.getElementById("venue")!;
+const placeholder = document.getElementById("placeholder")!;
+const readout = document.getElementById("readout")!;
+const pinBtn = document.getElementById("pin")!;
+document.querySelector(".identity")!.prepend(velaMark());
+placeholder.prepend(icon("chart", 40));
+const priceEl = document.getElementById("price")!;
+const changeEl = document.getElementById("change")!;
+const barTime = document.getElementById("bar-time")!;
+const barBody = document.getElementById("bar-body")!;
+const barClose = document.getElementById("bar-close")!;
+const openValue = document.getElementById("o")!;
+const highValue = document.getElementById("h")!;
+const lowValue = document.getElementById("l")!;
+const closeValue = document.getElementById("c")!;
+const hint = document.getElementById("hint")!;
+const selection = document.getElementById("selection")!;
 const askBtn = document.getElementById("ask") as HTMLButtonElement;
 const openBtn = document.getElementById("open") as HTMLButtonElement;
 const fullBtn = document.getElementById("fullscreen") as HTMLButtonElement;
@@ -211,18 +231,34 @@ const pipBtn = document.getElementById("pip") as HTMLButtonElement;
 const chartEl = document.getElementById("chart")!;
 const noteEl = document.getElementById("note")!;
 
-/** Set once chart_open said this chart can't show the market asked for; the status then keeps saying where it is. */
-let statusHeld = false;
-function setStatus(text: string, hold = false) {
-  if (statusHeld && !hold) return;
-  statusHeld ||= hold;
-  statusEl.textContent = text;
+function setStatus(text: string, state: "loading" | "ready" | "live" | "error" | "pinned") {
+  if (chartEl.hidden && state !== "error" && state !== "loading") return;
+  if (statusEl.textContent !== text) statusEl.textContent = text;
+  if (statusEl.dataset.state !== state) statusEl.dataset.state = state;
+}
+
+function showUnavailable(title: string, message: string) {
+  setStatus("Unavailable", "error");
+  document.getElementById("headline")!.textContent = title;
+  document.getElementById("detail")!.textContent = message;
+  placeholder.hidden = false;
+  chartEl.hidden = true;
+  readout.hidden = hint.hidden = selection.hidden = true;
+  openBtn.disabled = !elsewhereUrl && !market;
 }
 
 // ---------- chart state ----------
 let ws: VelaWorkspace | null = null;
 let market: Market | null = null;
-let timeframe: Timeframe = "4h";
+// The native picker also supports intervals outside chart_open's preset vocabulary.
+let nativeInterval: string = velaTimeframe("4h");
+let timeframe: Timeframe | undefined = "4h";
+function intervalLabel(): string {
+  return timeframe ?? (/^\d+$/.test(nativeInterval) ? `${nativeInterval}m` : nativeInterval);
+}
+function intervalWords(): string {
+  return timeframe ? timeframeWords(timeframe) : `${intervalLabel()} candles`;
+}
 let chartId: string | null = null;
 /** For a chart kept in the app's chart session: the view's own key and the Vela link that follows the chart (chart_open's _meta only). */
 let session: { sync_key?: string; follow_url?: string } = {};
@@ -255,7 +291,7 @@ function formatDate(ms: number, withTime: boolean): string {
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
   return `${date} ${hh}:${mm} UTC`;
 }
-const intraday = () => !["1d", "1w"].includes(timeframe);
+const intraday = () => !/[DWM]$/.test(nativeInterval);
 
 function liveDrawingIds(): Set<string> {
   try {
@@ -283,7 +319,7 @@ function readIndicatorValues(): IndicatorValues[] {
 
 /** The numbers the model may read, for a market that allows them; nothing for any other. */
 function chartNumbers(): ChartNumbers {
-  if (!ws || !market?.numbersAllowed || !candlesLoaded) return {};
+  if (!ws || !market?.numbersAllowed || !candlesLoaded || !timeframe) return {};
   const series = tapped.get(tapKey(market.venue, market.ticker, velaTimeframe(timeframe)));
   const bars = series ? [...series.values()].sort((a, b) => a.time - b.time) : [];
   const numbers: ChartNumbers = priceNumbers(bars, chart().getVisibleRange(), timeframe);
@@ -307,7 +343,7 @@ function viewState() {
     : [];
   return {
     symbol: market?.symbol,
-    timeframe,
+    timeframe: intervalLabel(),
     range: range ? { from: formatDate(range.from, intraday()), to: formatDate(range.to, intraday()) } : undefined,
     indicators,
     levels: levels.map(({ price, label }) => ({ price, label })),
@@ -324,7 +360,7 @@ function viewState() {
 function describe(): string {
   const s = viewState();
   if (!market) return "The chart is loading.";
-  let text = `The user is looking at a live Vela chart of ${marketWords(market)}, ${timeframeWords(timeframe)}`;
+  let text = `The user is looking at a live Vela chart of ${marketWords(market)}, ${intervalWords()}`;
   if (s.range) text += `, from ${s.range.from} to ${s.range.to}`;
   text += ".";
   text += s.indicators.length ? ` Indicators: ${s.indicators.join(", ")}.` : "";
@@ -333,7 +369,7 @@ function describe(): string {
   if (s.other_drawings) text += ` The user added ${s.other_drawings} drawing(s) of their own.`;
   const numbers = describeNumbers(s);
   if (numbers) text += ` ${numbers} (Numbers as of ${formatDate(Date.now(), true)}, from the exchange's public feed.)`;
-  if (snapshot && snapshot.symbol === market.symbol && snapshot.timeframe === timeframe) {
+  if (snapshot && snapshot.symbol === market.symbol && snapshot.timeframe === intervalLabel()) {
     text += ` The attached picture shows the chart as the user saw it at ${snapshot.takenAt}.`;
   }
   if (chartId) text += ` chart_id: ${chartId}.`;
@@ -344,7 +380,7 @@ function describe(): string {
 const SNAPSHOT_MAX_WIDTH = 1280;
 const SNAPSHOT_MAX_BYTES = 300 * 1024;
 /** The last picture sent, kept in later context updates while the chart shows the same market. */
-let snapshot: { data: string; mimeType: string; symbol: string; timeframe: Timeframe; takenAt: string } | null = null;
+let snapshot: { data: string; mimeType: string; symbol: string; timeframe: string; takenAt: string } | null = null;
 
 function hostTakesImages(): boolean {
   return !!app.getHostCapabilities()?.updateModelContext?.image;
@@ -400,7 +436,7 @@ async function answerSnapshotRequest(id: number): Promise<SnapshotAnswer> {
   if (!hostTakesImages()) return { id, outcome: "unsupported" };
   try {
     const shot = await captureSnapshot();
-    snapshot = { data: shot.data, mimeType: "image/jpeg", symbol: market.symbol, timeframe, takenAt: formatDate(Date.now(), true) };
+    snapshot = { data: shot.data, mimeType: "image/jpeg", symbol: market.symbol, timeframe: intervalLabel(), takenAt: formatDate(Date.now(), true) };
     await sendModelContext(true);
     mark("snapshotSent", `${shot.width}x${shot.height} ${Math.round(shot.bytes / 1024)} KB`);
     return { id, outcome: "sent", width: shot.width, height: shot.height, bytes: shot.bytes };
@@ -418,18 +454,16 @@ async function sendModelContext(force = false) {
   const text = describe();
   if (text === lastContext && !force) return;
   lastContext = text;
-  const keep = snapshot && market && snapshot.symbol === market.symbol && snapshot.timeframe === timeframe ? snapshot : null;
+  const keep = snapshot && market && snapshot.symbol === market.symbol && snapshot.timeframe === intervalLabel() ? snapshot : null;
   if (!keep) snapshot = null;
   try {
     await app.updateModelContext({
       content: [{ type: "text", text }, ...(keep ? [{ type: "image" as const, data: keep.data, mimeType: keep.mimeType }] : [])],
     });
     mark("modelContextSent", Number(body.dataset.modelContextSent ?? 0) + 1);
-    mark("modelContextText", text);
-    log("updateModelContext", text, keep ? "(with picture)" : "");
-  } catch (error) {
-    log("updateModelContext failed", String(error));
-    mark("modelContextError", String(error));
+    // The context includes the chart session id. Keep it out of the DOM and logs.
+  } catch {
+    mark("modelContextError", true);
   }
 }
 function scheduleModelContext() {
@@ -440,9 +474,168 @@ function scheduleModelContext() {
 const NUMBERS_REFRESH_MS = 30_000;
 
 function refreshHeader() {
+  intervalEl.textContent = intervalLabel();
   if (!market) return;
-  titleEl.textContent = `${marketWords(market)} · ${timeframeWords(timeframe)}`;
+  titleEl.textContent = market.hip3 ? `${market.hip3.coin} perp` : market.ticker;
+  titleEl.title = marketWords(market);
+  venueEl.textContent = market.venue === "binance" ? "Binance" : `Hyperliquid${market.hip3 ? ` · ${market.hip3.dex}` : ""}`;
+  venueEl.hidden = openBtn.disabled = false;
 }
+
+// Keep the active candle local to the iframe. Hover previews, clicking pins and
+// leaving the plot restores the latest bar. None of these change the model's quote.
+let latest: Bar | null = null;
+let preview: Bar | null = null;
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+const quoteFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 12 });
+const changeFormat = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero",
+});
+
+function currentSeries() {
+  return market ? tapped.get(tapKey(market.venue, market.ticker, nativeInterval)) : undefined;
+}
+
+function refreshStatus() {
+  if (clickedTime !== null) setStatus("Pinned", "pinned");
+  else if (preview) setStatus("Inspecting", "ready");
+  else if (liveTimer !== undefined) setStatus("Live", "live");
+  else setStatus("Latest", "ready");
+}
+
+function updateReadout() {
+  if (!placeholder.hidden) return;
+  const bar = clickedTime !== null ? currentSeries()?.get(clickedTime) : preview ?? latest;
+  if (!bar || ![bar.open, bar.high, bar.low, bar.close].every(Number.isFinite) || bar.open <= 0 || bar.high < bar.low) {
+    readout.hidden = true;
+    return;
+  }
+  const { open, high, low, close, time } = bar;
+  const change = (close - open) / open * 100;
+  const date = formatDate(time, intraday());
+  readout.dataset.direction = close > open ? "up" : close < open ? "down" : "flat";
+  priceEl.textContent = closeValue.textContent = quoteFormat.format(close);
+  openValue.textContent = quoteFormat.format(open);
+  highValue.textContent = quoteFormat.format(high);
+  lowValue.textContent = quoteFormat.format(low);
+  changeEl.textContent = changeFormat.format(change) + "%";
+  barTime.textContent = intraday() ? date.replace(/ \d{4}/, "").replace(" UTC", "") : date;
+  refreshStatus();
+  readout.title = `${date} · Open ${openValue.textContent} · High ${highValue.textContent} · Low ${lowValue.textContent} · Close ${closeValue.textContent} (${changeEl.textContent})`;
+  readout.setAttribute("aria-label", readout.title);
+  pinBtn.setAttribute("aria-label", `${clickedTime === null ? "Pin" : "Unpin"} ${readout.title}`);
+  // A horizontal candle: both wicks, body from open to close and a dot at close.
+  const position = (value: number) => high === low ? 50 : Math.max(0, Math.min(100, (value - low) / (high - low) * 100));
+  const start = position(open);
+  const end = position(close);
+  barBody.style.left = Math.min(start, end) + "%";
+  barBody.style.width = Math.abs(end - start) + "%";
+  barClose.style.left = end + "%";
+  readout.hidden = false;
+}
+
+function selectCandle(time: number | null) {
+  clickedTime = time;
+  pinBtn.setAttribute("aria-pressed", String(time !== null));
+  selection.hidden = time === null;
+  hint.hidden = !candlesLoaded || time !== null;
+  if (time !== null) {
+    askBtn.title = `Ask about the ${formatDate(time, intraday())} candle`;
+    askBtn.setAttribute("aria-label", askBtn.title);
+  }
+  updateReadout();
+}
+
+function startMarket(symbol: string, interval: string) {
+  const next = parseMarket(symbol);
+  if ("error" in next) {
+    market = null;
+    titleEl.textContent = symbol;
+    venueEl.hidden = openBtn.disabled = true;
+  } else {
+    if (market && market.symbol !== next.symbol) clearModelDrawings();
+    market = next;
+  }
+  nativeInterval = interval;
+  timeframe = TIMEFRAME_KEYS.find((key) => velaTimeframe(key) === interval);
+  candlesLoaded = hovering = false;
+  latest = preview = null;
+  latestIndicatorValues = [];
+  clearTimeout(liveTimer);
+  liveTimer = undefined;
+  selectCandle(null);
+  refreshHeader();
+  setStatus("Loading", "loading");
+}
+
+function loadedMarket(hasData: boolean) {
+  if (!placeholder.hidden) return;
+  candlesLoaded = hasData;
+  if (!hasData) {
+    setStatus("No candles", "error");
+    readout.hidden = hint.hidden = true;
+    return;
+  }
+  // History can arrive in multiple batches, oldest last. Find the newest candle
+  // only once per market load. Live ticks and hover never sort the history.
+  for (const bar of currentSeries()?.values() ?? []) {
+    if (!latest || bar.time > latest.time) latest = bar;
+  }
+  refreshStatus();
+  hint.hidden = clickedTime !== null;
+  updateReadout();
+}
+
+function wireQuotes() {
+  const c = chart();
+  c.on("load:start", ({ symbol, timeframe }) => startMarket(symbol, timeframe));
+  c.on("load:end", ({ bars }) => loadedMarket(bars > 0));
+  c.on("bar", (bar) => {
+    if (!placeholder.hidden || !candlesLoaded) return;
+    latest = bar;
+    // Only the stream, not a history response, may light the live indicator.
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      liveTimer = undefined;
+      refreshStatus();
+    }, 45_000);
+    if (clickedTime === bar.time || (!preview && clickedTime === null)) updateReadout();
+  });
+  c.renderer.onCrosshairMove(({ time, ohlc }) => {
+    hovering = time != null;
+    if (preview === ohlc) return;
+    preview = ohlc;
+    if (clickedTime === null) updateReadout();
+  });
+  c.renderer.onClick(({ time }) => {
+    if (time == null || !candlesLoaded || !currentSeries()?.has(time)) return;
+    selectCandle(time === clickedTime ? null : time);
+  });
+}
+
+pinBtn.addEventListener("click", () => {
+  selectCandle(clickedTime === null ? (preview ?? latest)?.time ?? null : null);
+});
+pinBtn.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const current = clickedTime ?? (preview ?? latest)?.time;
+  const visible = chart().getVisibleRange();
+  const series = currentSeries();
+  if (!visible || !series || current == null) return;
+  // Backfilled batches may be out of insertion order. Only offer bars on screen.
+  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  let closest: number | undefined;
+  for (const time of series.keys()) {
+    if (time < visible.from || time > visible.to || (time - current) * direction <= 0) continue;
+    if (closest == null || Math.abs(time - current) < Math.abs(closest - current)) closest = time;
+  }
+  if (closest != null) selectCandle(closest);
+});
+document.getElementById("clear")!.addEventListener("click", () => selectCandle(null));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && clickedTime !== null) selectCandle(null);
+});
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))]);
@@ -452,6 +645,7 @@ async function waitForCandles(): Promise<void> {
   const start = performance.now();
   while (performance.now() - start < 20_000) {
     if (chart().getVisibleRange()) return;
+    if (statusEl.dataset.state === "error") throw new Error("No candles available");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("no candles after 20 s");
@@ -463,48 +657,70 @@ function hostTheme(): "light" | "dark" {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+// The native canvas and controls use the same palette as the surrounding card.
+function chartTheme() {
+  const styles = getComputedStyle(document.documentElement);
+  const token = (name: string) => styles.getPropertyValue(name).trim();
+  return {
+    background: token("--bg"),
+    textColor: token("--muted"),
+    gridColor: token("--grid"),
+    borderColor: token("--border"),
+    upColor: token("--pos"),
+    downColor: token("--neg"),
+    fontFamily: token("--sans"),
+  };
+}
+
 function applyTheme(theme: "light" | "dark") {
   document.documentElement.dataset.theme = theme;
-  ws?.setTheme(theme);
+  ws?.setTheme(chartTheme());
 }
 
 async function mount(args: ChartArgs) {
   const parsed = parseMarket(args.symbol ?? "BTC");
   if ("error" in parsed) {
     lastError = parsed.error;
-    setStatus(parsed.error);
+    showUnavailable("Market unavailable", parsed.error);
     return;
   }
-  market = parsed;
-  timeframe = args.timeframe ?? "4h";
-  refreshHeader();
+  startMarket(parsed.symbol, velaTimeframe(args.timeframe ?? "4h"));
+  placeholder.hidden = true;
+  chartEl.hidden = false;
   const theme = hostTheme();
   document.documentElement.dataset.theme = theme;
   ws = new VelaWorkspace(chartEl, {
     layout: false,
-    symbol: market.symbol,
-    timeframe: velaTimeframe(timeframe),
+    symbol: parsed.symbol,
+    timeframe: nativeInterval,
     providers: {
       hyperliquid: () => new TappedHyperliquid() as unknown as HyperliquidProvider,
       binance: () => new TappedBinance() as unknown as BinanceProvider,
     },
     live: true,
-    theme,
+    theme: chartTheme(),
+    animations: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     persist: false,
     autofocus: false,
     // The search lists this chart's crypto markets only; "More markets on Vela" below adds the way to the rest.
     messages: { "widget.symbolPicker.noMatch": "No market on this chart matches." },
   });
+  // The host header replaces the in-plot symbol and quote, leaving indicator
+  // titles, watermark and the native Status line preferences intact.
+  ws.active.applyStatusPrefs({
+    ...ws.active.statusPrefs(),
+    parts: { logo: false, name: false, market: false, ohlc: false, change: false },
+  });
   mark("mountedMs", Math.round(performance.now() - t0));
-  setStatus("Loading candles");
+  wireQuotes();
   try {
     await waitForCandles();
-    candlesLoaded = true;
+    if (!candlesLoaded) loadedMarket(true);
     mark("firstCandlesMs", Math.round(performance.now() - t0));
-    setStatus("Live");
   } catch (error) {
     lastError = String(error);
-    setStatus("No candles yet: the exchange did not answer");
+    loadedMarket(false);
+    if (!elsewhereUrl) showNote("No candles available. Try another market or interval.");
   }
   try {
     const available = await chart().availableNativeIndicators();
@@ -523,7 +739,7 @@ async function mount(args: ChartArgs) {
   // Loaded: the first polls go fast (a chart_command often follows chart_open).
   goFast(true);
   scheduleModelContext();
-  if (market.numbersAllowed) setInterval(scheduleModelContext, NUMBERS_REFRESH_MS);
+  if (parsed.numbersAllowed) setInterval(scheduleModelContext, NUMBERS_REFRESH_MS);
   mark("ready", true);
 }
 
@@ -536,15 +752,6 @@ function wireChartEvents() {
   for (const event of ["market:changed", "viewport:changed"] as const) {
     c.on(event as never, scheduleLevelLabels as never);
   }
-  c.renderer.onCrosshairMove(({ time }: { time: number | null }) => {
-    hovering = time != null;
-  });
-  c.renderer.onClick(({ time }: { time: number | null }) => {
-    if (time == null) return;
-    clickedTime = time;
-    askBtn.hidden = false;
-    askBtn.textContent = `Ask about the ${formatDate(time, intraday())} candle`;
-  });
 }
 
 function addIndicator(name: NativeIndicator) {
@@ -674,17 +881,11 @@ function clearModelDrawings() {
 async function applyOp(op: Op) {
   switch (op.op) {
     case "set_market": {
-      const next = op.symbol ? parseMarket(op.symbol) : market!;
+      const next = op.symbol ? parseMarket(op.symbol) : market;
+      if (!next) throw new Error("Choose a market first");
       if ("error" in next) throw new Error(next.error);
-      const symbolChanged = next.symbol !== market?.symbol;
-      // Levels and zones belong to the market they were drawn for.
-      if (symbolChanged) clearModelDrawings();
-      market = next;
-      if (op.timeframe) timeframe = op.timeframe;
-      refreshHeader();
-      candlesLoaded = false;
-      await withTimeout(chart().setMarket({ symbol: market.symbol, timeframe: velaTimeframe(timeframe) }), 15_000);
-      candlesLoaded = !!chart().getVisibleRange();
+      const interval = op.timeframe ? velaTimeframe(op.timeframe) : nativeInterval;
+      await withTimeout(chart().setMarket({ symbol: next.symbol, timeframe: interval }), 15_000);
       break;
     }
     case "add_indicator":
@@ -773,9 +974,8 @@ async function syncOnce(plannedMs: number | null): Promise<SyncOutcome> {
       return { handled: ops.length + 1, nextPollMs };
     }
     return { handled: ops.length, nextPollMs };
-  } catch (error) {
-    log("chart_sync failed", String(error));
-    mark("syncError", String(error).slice(0, 200));
+  } catch {
+    mark("syncError", true);
     return { handled: 0 };
   } finally {
     syncing = false;
@@ -918,17 +1118,17 @@ function start(args: ChartArgs) {
   if (mountStarted) return;
   mountStarted = true;
   mark("toolInputMs", Math.round(performance.now() - t0));
-  void mount(args);
+  void mount(args).catch(() => {
+    if (!elsewhereUrl) showUnavailable("Chart unavailable", "Try opening this market in Vela.");
+  });
 }
 
 app.ontoolinput = ({ arguments: args }) => {
-  log("tool input", args);
   start((args ?? {}) as ChartArgs);
 };
 
 app.ontoolresult = (result) => {
   const data = result.structuredContent as ChartArgs | undefined;
-  log("tool result", data?.chart_id);
   if (data?.chart_url) {
     try {
       velaOrigin = new URL(data.chart_url).origin;
@@ -940,17 +1140,21 @@ app.ontoolresult = (result) => {
     if (result.isError && data?.chart_url) {
       // A market this chart can't show here: say where it is, and "Open in Vela" goes there.
       elsewhereUrl = data.chart_url;
-      setStatus(`This chart shows crypto markets. ${MORE_MARKETS_TEXT}`, true);
+      showUnavailable("Open this market in Vela", `This chart shows crypto markets. ${MORE_MARKETS_TEXT}`);
       mark("elsewhere", data.chart_url);
-    } else if (result.isError) setStatus("The chart could not open");
+    } else if (result.isError || !mountStarted) showUnavailable("Chart unavailable", "Try opening the chart again.");
     return;
   }
   chartId = data.chart_id;
   const meta = (result._meta as Record<string, unknown> | undefined)?.["luxalgo/chart"] as typeof session | undefined;
   if (meta && typeof meta === "object") session = meta;
-  mark("chartId", chartId);
+  mark("hasChartId", true);
   start(data);
   startPolling();
+};
+
+app.ontoolcancelled = () => {
+  if (!chartId) showUnavailable("Chart cancelled", "Open the chart again to continue.");
 };
 
 app.onhostcontextchanged = (ctx: Partial<McpUiHostContext>) => {
@@ -984,13 +1188,15 @@ function modeOffered(mode: DisplayMode): boolean {
 }
 
 function refreshModeButtons() {
-  fullBtn.textContent = displayMode === "fullscreen" ? "Exit full screen" : "Full screen";
-  pipBtn.textContent = displayMode === "pip" ? "Back to chat" : "Picture in picture";
+  fullBtn.setAttribute("aria-label", displayMode === "fullscreen" ? "Exit full screen" : "Full screen");
+  pipBtn.setAttribute("aria-label", displayMode === "pip" ? "Back to chat" : "Picture in picture");
+  fullBtn.setAttribute("aria-pressed", String(displayMode === "fullscreen"));
+  pipBtn.setAttribute("aria-pressed", String(displayMode === "pip"));
   // Leaving a mode is always allowed.
   fullBtn.disabled = displayMode !== "fullscreen" && !modeOffered("fullscreen");
   pipBtn.disabled = displayMode !== "pip" && !modeOffered("pip");
-  fullBtn.title = fullBtn.disabled ? "This chat app does not offer full screen" : "";
-  pipBtn.title = pipBtn.disabled ? "This chat app does not offer picture in picture" : "";
+  fullBtn.title = fullBtn.disabled ? "This chat app does not offer full screen" : fullBtn.getAttribute("aria-label")!;
+  pipBtn.title = pipBtn.disabled ? "This chat app does not offer picture in picture" : pipBtn.getAttribute("aria-label")!;
 }
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1063,8 +1269,10 @@ async function openInVela(url: string) {
   try {
     const result = await app.openLink({ url });
     mark("openLink", result.isError ? "refused" : "ok");
-  } catch (error) {
-    mark("openLink", `error ${String(error)}`);
+    if (result.isError) showNote("This chat app could not open Vela.");
+  } catch {
+    mark("openLink", "error");
+    showNote("This chat app could not open Vela.");
   }
 }
 
@@ -1072,7 +1280,7 @@ openBtn.addEventListener("click", () => {
   if (elsewhereUrl) return void openInVela(elsewhereUrl);
   if (!market) return;
   // An app session opens a Vela tab that follows this same chart.
-  void openInVela(session.follow_url ?? velaChartUrl(market, timeframe, velaOrigin));
+  void openInVela(session.follow_url ?? (timeframe ? velaChartUrl(market, timeframe, velaOrigin) : velaSymbolUrl(market.symbol, velaOrigin)));
 });
 
 // ---------- More markets on Vela (in the symbol search) ----------
@@ -1145,21 +1353,31 @@ new MutationObserver(() => {
 
 askBtn.addEventListener("click", async () => {
   if (clickedTime == null || !market) return;
-  const text = `Tell me about the ${timeframeWords(timeframe).replace(" candles", "")} candle that opened ${formatDate(clickedTime, intraday())} on ${marketWords(market)}.`;
+  const askedTime = clickedTime;
+  askBtn.disabled = true;
+  const text = `Tell me about the ${intervalWords().replace(" candles", "")} candle that opened ${formatDate(clickedTime, intraday())} on ${marketWords(market)}.`;
   try {
     const result = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
     mark("sendMessage", result.isError ? "refused" : "ok");
-    log("sendMessage", text);
-  } catch (error) {
-    mark("sendMessage", `error ${String(error)}`);
+    if (result.isError) return showNote("This chat app could not send your question.");
+    if (clickedTime === askedTime) selectCandle(null);
+  } catch {
+    mark("sendMessage", "error");
+    showNote("This chat app could not send your question.");
+  } finally {
+    askBtn.disabled = false;
   }
-  askBtn.hidden = true;
 });
 
-await app.connect();
-mark("connectedMs", Math.round(performance.now() - t0));
-const ctx = app.getHostContext();
-log("host context", JSON.stringify({ theme: ctx?.theme, displayMode: ctx?.displayMode, availableDisplayModes: ctx?.availableDisplayModes }));
-mark("hostModes", (ctx?.availableDisplayModes ?? []).join(","));
-displayMode = ctx?.displayMode ?? "inline";
-refreshModeButtons();
+try {
+  await app.connect();
+  mark("connectedMs", Math.round(performance.now() - t0));
+  const ctx = app.getHostContext();
+  mark("hostModes", (ctx?.availableDisplayModes ?? []).join(","));
+  applyTheme(hostTheme());
+  setDisplayMode(ctx?.displayMode ?? "inline");
+  refreshModeButtons();
+} catch {
+  showUnavailable("Chat connection unavailable", "Reopen the chart in your chat to reconnect.");
+  fullBtn.disabled = pipBtn.disabled = true;
+}
