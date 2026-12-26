@@ -51,7 +51,7 @@ Stretch the member's Quant usage up to 2× further by writing Pine Script® v6 d
 2. **Validate** with `quant_validate_pine_script` (official LuxAlgo Pine Script® linter).
 3. **Save or Backtest & Plot Live:**
    - **Indicators or libraries:** call `quant_save_script` (saves directly to `Indicators → My Scripts`, returns a one-click auto-loading `chart_url`, and with `add_to_chart: true` plots it live onto the member's open Hosted Vela chart).
-   - **Strategies:** call `quant_backtest_script` across US stocks, CME futures, forex, commodities, 22 Index CFDs and crypto (`save: true` by default so `chart_url` auto-loads it on Vela, and `add_to_chart: true` plots it live on their open Vela chart).
+   - **Strategies:** call `quant_backtest_script` across crypto, US stocks & ETFs, forex, commodities and 22 Index CFDs (`save: true` by default so `chart_url` auto-loads it on Vela, and `add_to_chart: true` plots it live on their open Vela chart).
 4. **Use Quant's own model on demand:** call `quant_generate_pine_script` when the member specifically asks Quant's model to author or repair a script, or launch an autonomous multi-strategy search with `quant_plan_backtest_loop` -> `quant_start_backtest_loop`.
 
 ## 3. Verify Connection
@@ -68,16 +68,17 @@ Once added, call `luxalgo_account` to complete OAuth sign-in and confirm the mem
 ## 5. Which Tools to Call
 
 - **BYO-AI Pine Script® v6 validation & saving:** `quant_validate_pine_script`, `quant_save_script` (saves to Vela `Indicators → My Scripts` with optional `add_to_chart: true`), `quant_search_user_scripts`, `get_user_script`
-- **Fast single-run multi-asset backtest (US stocks, CME futures, forex, commodities, 22 Index CFDs, crypto):** `quant_backtest_script` (auto-saves by default, supports `add_to_chart: true`, returns derived in-sample and held-out metrics plus normalized `%` equity curve; renders inline `ui://vela/backtest-card` widget)
+- **Fast single-run multi-asset backtest (crypto, US stocks & ETFs, forex, commodities, 22 Index CFDs):** `quant_backtest_script` (auto-saves by default, supports `add_to_chart: true`, returns derived in-sample and held-out metrics plus normalized `%` equity curve; renders inline `ui://vela/backtest-card` widget)
 - **Quant's own Pine Script® authoring model:** `quant_generate_pine_script` (with optional `add_to_chart: true`)
 - **Autonomous multi-strategy search (Ultimate & Ultra):** `quant_plan_backtest_loop` -> show the plan and wait for the member's confirmation -> `quant_start_backtest_loop` -> `quant_get_backtest_loop_info` / `quant_get_backtest_loop_strategy` (renders live auto-refreshing `ui://vela/backtest-loop` widget)
-- **Control the member's live Hosted Vela chart (Web & Desktop — live on `/mcp` and ChatGPT `/mcp/openai`, ALL markets):** `vela_read_chart`, `vela_set_chart`, `vela_mark_up_chart`, `vela_draw_on_chart`, `vela_remove_drawings`, `vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`
-- **In-chat crypto preview chart (Vela's open-source core, crypto & Hyperliquid 24/7 perpetuals only):** `chart_open`, `chart_command` — do NOT use `chart_open` when the member asks to control their real Hosted Vela chart or view stocks, CME futures, forex, commodities or Index CFDs; use `vela_*` instead
+- **Control the member's live Hosted Vela chart (Web & Desktop — live on `/mcp` and ChatGPT `/mcp/openai`):** `vela_read_chart`, `vela_set_chart`, `vela_mark_up_chart`, `vela_draw_on_chart`, `vela_remove_drawings`, `vela_add_indicator`, `vela_remove_indicators`, `vela_get_indicator_settings`, `vela_set_indicator_settings`
+- **In-chat crypto preview chart (Vela's open-source core, crypto & Hyperliquid 24/7 perpetuals only):** `chart_open`, `chart_command` — do NOT use `chart_open` when the member asks to control their real Hosted Vela chart or view stocks, forex, commodities or Index CFDs; use `vela_*` instead
 - **800+ LuxAlgo Library indicators & concepts:** `library_search`, `library_get_indicator`, `library_get_source_code`
 - **Trade Journal, Prop Firm Sim & Edge Stats:** `journal_*`, `propfirms_*`, `edge_*`
 
 ## 6. Ground Rules
 
 - Backtests and chart tools return derived statistics, normalized percent curves, and structured chart state — never raw vendor OHLCV bar arrays.
+- CME Group futures backtests and backtest loops run directly inside Vela (`https://vela.luxalgo.com/chart`) and are not available through external MCP clients due to exchange data licensing; for MCP backtests, use crypto, US stocks & ETFs, forex, commodities, or Index CFDs (such as `SPY`, `QQQ`, `US500`, `US100`).
 - Always show a Backtest Loop plan to the member and wait for explicit approval before calling `quant_start_backtest_loop`.
 - Never give personalized investment advice or guarantee trading outcomes.

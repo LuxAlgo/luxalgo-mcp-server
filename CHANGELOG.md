@@ -4,6 +4,9 @@ Notable changes to `@luxalgo/mcp`. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+- **CME Group exchange-licensing boundary across MCP:** removed CME futures claims and examples (`CME:NQ1!`, `ES1!`) from `mcp.luxalgo.com`, `public/llms.txt`, `applications/openai/plugin.json`, `README.md`, `docs/tools.md`, and Quant/chart tool descriptions; `chart_open` / `chart_command` refusals for CME futures now suggest only `vela_set_chart` (never `quant_backtest_script`), keeping CME futures backtesting strictly inside Vela.
+
 ### Added
 - **Bring Your Own AI (BYO-AI) Pine Script® v6 workflow (`quant_save_script`)**: new protected tool (`POST /api/agents/quant/scripts`) that lints and saves a Pine Script® v6 indicator, strategy or library directly to the member's Vela account (`Indicators → My Scripts`) with a one-click auto-loading `chart_url` and optional `add_to_chart: true`, letting users write Pine Script® directly with their own AI and stretch Quant usage up to 2× further.
 - **Inline Vela visual widgets (MCP Apps)**: two zero-external-request self-contained HTML/CSS/Canvas views built by `npm run build:chart` alongside `vela-chart.html`:

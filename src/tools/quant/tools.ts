@@ -724,7 +724,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           .min(1)
           .max(64)
           .optional()
-          .describe('Optional market symbol to pre-select in the returned chart_url, e.g. "AAPL", "NQ1!", "BTCUSDT".'),
+          .describe('Optional market symbol to pre-select in the returned chart_url, e.g. "AAPL", "SPY", "BTCUSDT".'),
         timeframe: z
           .union([z.number().int().min(1).max(43_200), z.string().trim().min(1).max(16)])
           .optional()
@@ -824,7 +824,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     "quant_backtest_script",
     {
       title: "Backtest a Pine Script® strategy",
-      description: `Runs a single server-side Pine Script® strategy backtest on LuxAlgo's market data across crypto, US stocks, CME futures, forex and commodities (e.g. BTCUSDT, NQ1!, ES1!, GC1!, AAPL, SPY, EURUSD, XAUUSD), inside an isolated sandbox, and returns derived statistics and a normalized percent equity curve (never raw OHLCV bars or individual trades): net profit, profit factor, trade count, win rate, max drawdown, Sharpe, Sortino, CAGR, buy & hold, optional held-out (out-of-sample) split, integrity warnings and a Vela link. Pass either \`code\` (e.g. Pine Script® written directly by your own AI or a local .pine file) or \`script_id\` (one of the member's saved scripts). When \`code\` is passed, the strategy is auto-saved to the member's Vela account by default (\`save: true\`) so \`chart_url\` opens and loads it automatically on a Vela chart.${withChart ? " With `add_to_chart` (off by default), the saved strategy is also put on the chart the member has open right now in Vela, the one they used last." : ""} Use this to test and iterate quickly with your own AI before launching a multi-hour autonomous search with quant_plan_backtest_loop. ${USAGE} ${HISTORY_ONLY}`,
+      description: `Runs a single server-side Pine Script® strategy backtest on LuxAlgo's market data across crypto, US stocks & ETFs, forex, commodities and 22 Index CFDs (e.g. BTCUSDT, AAPL, SPY, QQQ, EURUSD, XAUUSD, US100, US500; CME futures are excluded on external AI clients due to exchange data licensing — direct the member to Vela for CME futures backtests), inside an isolated sandbox, and returns derived statistics and a normalized percent equity curve (never raw OHLCV bars or individual trades): net profit, profit factor, trade count, win rate, max drawdown, Sharpe, Sortino, CAGR, buy & hold, optional held-out (out-of-sample) split, integrity warnings and a Vela link. Pass either \`code\` (e.g. Pine Script® written directly by your own AI or a local .pine file) or \`script_id\` (one of the member's saved scripts). When \`code\` is passed, the strategy is auto-saved to the member's Vela account by default (\`save: true\`) so \`chart_url\` opens and loads it automatically on a Vela chart.${withChart ? " With `add_to_chart` (off by default), the saved strategy is also put on the chart the member has open right now in Vela, the one they used last." : ""} Use this to test and iterate quickly with your own AI before launching a multi-hour autonomous search with quant_plan_backtest_loop. ${USAGE} ${HISTORY_ONLY}`,
       inputSchema: z.object({
         code: z
           .string()
@@ -855,7 +855,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
           .trim()
           .min(1)
           .max(64)
-          .describe('Market symbol Vela serves, e.g. "BTCUSDT", "NQ1!", "ES1!", "AAPL", "EURUSD", "XAUUSD", "cme:NQ1!", "edgx:AAPL".'),
+          .describe('Market symbol supported for MCP backtesting (crypto, US stocks & ETFs, forex, commodities, Index CFDs), e.g. "BTCUSDT", "AAPL", "SPY", "EURUSD", "XAUUSD", "US100", "edgx:AAPL". CME futures are not available through external AI clients.'),
         timeframe: z
           .union([z.number().int().min(1).max(43_200), z.string().trim().min(1).max(16)])
           .describe('Bar size: a string like "1m", "5m", "15m", "1h", "4h", "1d", "1w" or integer minutes (e.g. 60, 240, 1440).'),
@@ -876,7 +876,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
         session: z
           .enum(["regular", "extended"])
           .optional()
-          .describe("Trading session for equities/futures (defaults to regular for stocks, extended for futures)."),
+          .describe("Trading session for US equities (defaults to regular)."),
         out_of_sample_pct: z
           .number()
           .min(0)
@@ -1058,7 +1058,7 @@ export function registerQuantTools(server: McpServer, runtime: AuthRuntime) {
     "quant_plan_backtest_loop",
     {
       title: "Plan a backtest loop",
-      description: `Turns a prompt into the plan of a backtest loop and returns it with a plan_id; it starts nothing. ${LOOP_IS} Quant writes the plan: the markets and timeframes, the tested date range and how much of it is held out, costs, order size, how many strategies to find, a time limit, and the measurable criteria a strategy must meet on every market, with its own estimate of the odds. Say in the prompt what the member said about markets, timeframe, direction, the metrics and thresholds that count as success, the history to test on and the time to spend; ask them first about anything that matters and is open, because the plan cannot ask back. The planning call uses a little of the member's Quant usage. Show the member the plan in plain words and wait for their yes before calling quant_start_backtest_loop with the plan_id. Backtests are history under stated assumptions, never a prediction or trading advice.`,
+      description: `Turns a prompt into the plan of a backtest loop and returns it with a plan_id; it starts nothing. ${LOOP_IS} Supports crypto, US stocks & ETFs, forex, commodities and 22 Index CFDs (CME futures backtest loops stay directly inside Vela due to exchange data licensing). Quant writes the plan: the markets and timeframes, the tested date range and how much of it is held out, costs, order size, how many strategies to find, a time limit, and the measurable criteria a strategy must meet on every market, with its own estimate of the odds. Say in the prompt what the member said about markets, timeframe, direction, the metrics and thresholds that count as success, the history to test on and the time to spend; ask them first about anything that matters and is open, because the plan cannot ask back. The planning call uses a little of the member's Quant usage. Show the member the plan in plain words and wait for their yes before calling quant_start_backtest_loop with the plan_id. Backtests are history under stated assumptions, never a prediction or trading advice.`,
       inputSchema: z.object({
         prompt: z
           .string()

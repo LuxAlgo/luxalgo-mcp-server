@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Quant &amp; Vela in Your AI | LuxAlgo MCP</title>
-    <meta name="description" content="Connect Claude Code, Codex, Cursor or ChatGPT to LuxAlgo MCP: write verified Pine Script® v6, run multi-asset server-side backtests on CME futures, US stocks, forex and crypto, launch Backtest Loops, and control your live Vela chart using your LuxAlgo plan usage." />
+    <meta name="description" content="Connect Claude Code, Codex, Cursor or ChatGPT to LuxAlgo MCP: write verified Pine Script® v6, run multi-asset server-side backtests on crypto, US stocks, forex, commodities and Index CFDs, launch Backtest Loops, and control your live Vela chart using your LuxAlgo plan usage." />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://mcp.luxalgo.com/" />
@@ -12,7 +12,7 @@
     <meta property="og:site_name" content="LuxAlgo" />
     <meta property="og:url" content="https://mcp.luxalgo.com/" />
     <meta property="og:title" content="Quant &amp; Vela in Your AI | LuxAlgo MCP" />
-    <meta property="og:description" content="Write verified Pine Script® v6, backtest futures, stocks, forex and crypto server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
+    <meta property="og:description" content="Write verified Pine Script® v6, backtest crypto, US stocks, forex, commodities and Index CFDs server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
     <meta property="og:image" content="https://www.luxalgo.com/api/og/page/?title=Quant+%26+Vela%2C+inside+your+own+AI.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Write+Pine+Script%C2%AE%2C+backtest+any+market+and+control+Vela+from+Claude%2C+ChatGPT%2C+Codex+or+Cursor.&amp;u=%2Fmcp" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -20,7 +20,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@LuxAlgo" />
     <meta name="twitter:title" content="Quant &amp; Vela in Your AI | LuxAlgo MCP" />
-    <meta name="twitter:description" content="Write verified Pine Script® v6, backtest futures, stocks, forex and crypto server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
+    <meta name="twitter:description" content="Write verified Pine Script® v6, backtest crypto, US stocks, forex, commodities and Index CFDs server-side, run Backtest Loops, and control your live Vela chart from Claude, ChatGPT, Codex or Cursor." />
     <meta name="twitter:image" content="https://www.luxalgo.com/api/og/page/?title=Quant+%26+Vela%2C+inside+your+own+AI.&amp;eyebrow=LuxAlgo+MCP&amp;sub=Write+Pine+Script%C2%AE%2C+backtest+any+market+and+control+Vela+from+Claude%2C+ChatGPT%2C+Codex+or+Cursor.&amp;u=%2Fmcp" />
     <style>
       :root {
@@ -1137,7 +1137,7 @@
         <h1>Quant &amp; Vela, inside your own AI.</h1>
         <p class="lead">
           Connect <strong>Claude Code, Codex, Cursor, or ChatGPT</strong> to your LuxAlgo account. Write verified
-          <strong>Pine Script&reg; v6</strong>, backtest on CME futures, US stocks, forex and crypto, run autonomous
+          <strong>Pine Script&reg; v6</strong>, backtest on crypto, US stocks, forex, commodities and Index CFDs, run autonomous
           <strong>Backtest Loops</strong>, and control your live <strong>Vela</strong> chart &mdash; powered by your
           LuxAlgo plan usage.
         </p>
@@ -1190,18 +1190,18 @@
               <span>mcp.luxalgo.com</span>
             </div>
             <p class="term-prompt">
-              <strong>&gt;</strong>Write an NQ opening-range breakout strategy in Pine Script&reg; v6, backtest on CME futures, and load it on my Vela chart.
+              <strong>&gt;</strong>Write a SPY opening-range breakout strategy in Pine Script&reg; v6, backtest it on 15m bars, and load it on my Vela chart.
             </p>
             <ul class="term-steps">
               <li><code>quant_generate_pine_script</code><span>Verified Pine Script&reg; v6 saved to My Scripts</span></li>
-              <li><code>quant_backtest_script</code><span>Server-side CME:NQ1! backtest (in-sample + held-out)</span></li>
-              <li><code>vela_set_chart</code><span>Switched Vela Desktop to CME:NQ1! &middot; 15m</span></li>
+              <li><code>quant_backtest_script</code><span>Server-side SPY backtest (in-sample + held-out)</span></li>
+              <li><code>vela_set_chart</code><span>Switched Vela Desktop to SPY &middot; 15m</span></li>
               <li><code>vela_add_indicator</code><span>Loaded strategy live on your chart</span></li>
             </ul>
           </div>
           <div class="split-pane">
             <div class="pane-head">
-              <span>Vela Desktop &middot; CME:NQ1! &middot; 15m</span>
+              <span>Vela Desktop &middot; SPY &middot; 15m</span>
               <span class="pane-badge">Synced live</span>
             </div>
             <div class="vela-stats">
@@ -1234,7 +1234,7 @@
           <h2 id="quant-title">What generic AI can&rsquo;t do locally</h2>
           <p class="section-intro">
             Anyone can ask an AI to guess trading code. LuxAlgo MCP plugs your AI into Quant, our coding agent,
-            licensed multi-asset data, and your live Vela workspace.
+            multi-asset server-side backtests, and your live Vela workspace.
           </p>
           <div class="tools-grid">
             <article class="tool">
@@ -1246,12 +1246,12 @@
               <p class="ask"><q>Write a VWAP pullback strategy in Pine Script&reg; v6 with ATR stops and save it to my account.</q></p>
             </article>
             <article class="tool">
-              <h3>Server-side multi-asset backtests <span class="pill">All markets</span></h3>
+              <h3>Server-side multi-asset backtests <span class="pill">Multi-asset</span></h3>
               <p class="body">
-                Backtest any Pine Script&reg; strategy on CME futures, US stocks, forex, commodities and crypto in an
+                Backtest any Pine Script&reg; strategy on crypto, US stocks &amp; ETFs, forex, commodities and Index CFDs in an
                 isolated sandbox &mdash; returning derived in-sample and held-out metrics with no local data feeds needed.
               </p>
-              <p class="ask"><q>Backtest this strategy on CME:NQ1! 15m from 2024 to 2026 with a 30% holdout.</q></p>
+              <p class="ask"><q>Backtest this strategy on SPY 15m from 2024 to 2026 with a 30% holdout.</q></p>
             </article>
             <article class="tool">
               <h3>Autonomous Backtest Loops <span class="pill">Ultimate &amp; Ultra</span></h3>
@@ -1259,7 +1259,7 @@
                 Give your AI measurable goals (trades, win rate, profit factor, max drawdown) and Quant iterates strategy
                 after strategy in the background until it finds candidates that pass both in-sample and held-out data.
               </p>
-              <p class="ask"><q>Plan a backtest loop on ES1! 1h targeting profit factor &ge; 1.5 and at least 80 trades.</q></p>
+              <p class="ask"><q>Plan a backtest loop on BTCUSDT 1h targeting profit factor &ge; 1.5 and at least 80 trades.</q></p>
             </article>
             <article class="tool">
               <h3>Live Vela chart control <span class="pill">Web &amp; Desktop</span></h3>
@@ -1267,7 +1267,7 @@
                 Run Claude Code or Codex side by side with Vela Desktop or Web. Switch symbols and layouts, mark up
                 fair value gaps, liquidity and structure, add any of 800+ Library tools, and tune indicator settings.
               </p>
-              <p class="ask"><q>Switch my Vela chart to NQ1! 15m, mark up today&rsquo;s fair value gaps, and add Smart Money Concepts.</q></p>
+              <p class="ask"><q>Switch my Vela chart to NVDA 15m, mark up today&rsquo;s fair value gaps, and add Smart Money Concepts.</q></p>
             </article>
           </div>
         </div>
@@ -1294,7 +1294,7 @@
               <p>Built for active strategy building and multi-asset backtesting.</p>
               <ul>
                 <li><strong>3&times; to 5&times; Free</strong> Quant plan usage + extra usage</li>
-                <li><strong>Live CME futures data</strong> &amp; full 800+ LuxAlgo Library</li>
+                <li><strong>Full 800+ LuxAlgo Library</strong> &amp; up to 20,000 chart bars</li>
                 <li>Deeper history &amp; Orderflow lookback on Vela</li>
               </ul>
             </article>

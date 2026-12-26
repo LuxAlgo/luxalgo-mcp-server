@@ -183,15 +183,25 @@ async function numbersPolicyChecks(check) {
   process.env.LUXALGO_QUANT_TOOLS = "on";
   process.env.LUXALGO_CHART_CONTROL_TOOLS = "on";
   try {
+    const equity = await chartMarket("edgx:AAPL", "1h", { hip3: true });
+    check(
+      "a non-crypto stock market refusal marks vela_available and suggests active Vela chart control and Quant backtest tools",
+      "error" in equity &&
+        equity.vela_available === true &&
+        JSON.stringify(equity.suggested_tools) === JSON.stringify(["vela_set_chart", "quant_backtest_script"]) &&
+        /vela_set_chart/.test(equity.error) &&
+        /quant_backtest_script/.test(equity.error) &&
+        !/upgrade|plan|price/i.test(equity.error),
+      "error" in equity ? `${JSON.stringify(equity.suggested_tools)} — ${equity.error.slice(0, 180)}` : "opened",
+    );
     const futures = await chartMarket("cme:ES1!", "1h", { hip3: true });
     check(
-      "a non-crypto market refusal marks vela_available and suggests active Vela chart control and Quant backtest tools",
+      "a CME futures refusal suggests only vela_set_chart and never quant_backtest_script due to exchange data licensing",
       "error" in futures &&
         futures.vela_available === true &&
-        JSON.stringify(futures.suggested_tools) === JSON.stringify(["vela_set_chart", "quant_backtest_script"]) &&
+        JSON.stringify(futures.suggested_tools) === JSON.stringify(["vela_set_chart"]) &&
         /vela_set_chart/.test(futures.error) &&
-        /quant_backtest_script/.test(futures.error) &&
-        !/upgrade|plan|price/i.test(futures.error),
+        !/quant_backtest_script/.test(futures.error),
       "error" in futures ? `${JSON.stringify(futures.suggested_tools)} — ${futures.error.slice(0, 180)}` : "opened",
     );
   } finally {
