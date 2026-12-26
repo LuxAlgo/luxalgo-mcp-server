@@ -470,10 +470,10 @@ async function signedIn(check) {
     );
 
     // Single-run server-side backtest tool: auto-saves code, friendly timeframe, derived metrics + equity_curve_pct, widget _meta.
-    const bt = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, name: "Smoke trend", symbol: "NQ1!", timeframe: "1h", out_of_sample_pct: 25 });
+    const bt = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, name: "Smoke trend", symbol: "AAPL", timeframe: "1h", out_of_sample_pct: 25 });
     const btSent = state.calls.findLast((c) => c.path.endsWith("/backtests"))?.body ?? {};
-    const btBadInput = await call("quant_backtest_script", { symbol: "NQ1!", timeframe: "1h" });
-    const btBadTf = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "nonsense" });
+    const btBadInput = await call("quant_backtest_script", { symbol: "AAPL", timeframe: "1h" });
+    const btBadTf = await call("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "AAPL", timeframe: "nonsense" });
     check(
       "quant_backtest_script auto-saves code by default, sends integer minutes, returns derived IS/OOS metrics with equity_curve_pct and backtest-card widget _meta, and rejects missing source or bad timeframe locally",
       !bt.isError &&
@@ -484,15 +484,15 @@ async function signedIn(check) {
         bt.data.script_id === "scr_bt_1" &&
         bt.data.script_name === "Smoke trend" &&
         bt.data.saved === true &&
-        bt.data.market?.resolved_ticker === "NQ1!" &&
+        bt.data.market?.resolved_ticker === "AAPL" &&
         bt.data.in_sample?.backtest?.net_profit === 14200 &&
         Array.isArray(bt.data.in_sample?.equity_curve_pct) &&
         bt.data.in_sample.equity_curve_pct[0] === 0 &&
         bt.data.out_of_sample?.backtest?.net_profit === 4100 &&
         Array.isArray(bt.data.out_of_sample?.equity_curve_pct) &&
-        bt.data.chart_url === "https://vela.luxalgo.com/chart?symbol=cme%3ANQ1!&tf=60&userScriptId=scr_bt_1&backtest=1" &&
+        bt.data.chart_url === "https://vela.luxalgo.com/chart?symbol=edgx%3AAAPL&tf=60&userScriptId=scr_bt_1&backtest=1" &&
         bt.meta?.ui?.resourceUri === "ui://vela/backtest-card" &&
-        /Backtest on NQ1!/.test(bt.text) &&
+        /Backtest on AAPL/.test(bt.text) &&
         /Held out:/.test(bt.text) &&
         btBadInput.isError &&
         /Pass exactly one of/.test(btBadInput.text) &&
@@ -549,7 +549,7 @@ async function signedIn(check) {
         shown.text.slice(0, 220),
       );
       const saveOnChart = await callWithChart("quant_save_script", { code: VALID_SCRIPT, add_to_chart: true });
-      const btOnChart = await callWithChart("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "NQ1!", timeframe: "1h", add_to_chart: true });
+      const btOnChart = await callWithChart("quant_backtest_script", { code: STRATEGY_SCRIPT, symbol: "AAPL", timeframe: "1h", add_to_chart: true });
       check(
         "quant_save_script and quant_backtest_script also put saved scripts on the open Vela chart when add_to_chart is true",
         !saveOnChart.isError &&
@@ -1051,7 +1051,7 @@ async function startStandIn() {
         },
         equityCurvePct: curve,
       });
-      const qs = new URLSearchParams({ symbol: `cme:${body.symbol.replace(/^[^:]+:/, "")}`, tf: String(body.timeframe) });
+      const qs = new URLSearchParams({ symbol: `edgx:${body.symbol.replace(/^[^:]+:/, "")}`, tf: String(body.timeframe) });
       if (scriptId) {
         qs.set("userScriptId", scriptId);
         qs.set("backtest", "1");
@@ -1064,9 +1064,9 @@ async function startStandIn() {
         market: {
           symbol: body.symbol,
           resolvedTicker: body.symbol.replace(/^[^:]+:/, ""),
-          source: "cme",
+          source: "edgx",
           timeframe: body.timeframe,
-          session: body.session ?? "extended",
+          session: body.session ?? "regular",
           historyLimited: false,
           maxHistoricalBars: 30000,
         },

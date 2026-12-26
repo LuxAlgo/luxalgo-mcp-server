@@ -34,22 +34,22 @@ function typedVelaUrl(typed: string, tf: Timeframe): string {
 }
 
 /** Actionable pivots for stocks, futures, forex and commodities based on the tools active on this surface. */
-function velaPivotHints(): { words: string; tools: string[] } {
+function velaPivotHints({ allowBacktest = true }: { allowBacktest?: boolean } = {}): { words: string; tools: string[] } {
   const tools: string[] = [];
   const sentences: string[] = [];
   if (velaChartListedHere()) {
     tools.push("vela_set_chart");
     sentences.push("If the user has Vela open, you can also switch their Vela chart directly with vela_set_chart.");
   }
-  if (quantToolsListedHere()) {
+  if (allowBacktest && quantToolsListedHere()) {
     tools.push("quant_backtest_script");
     sentences.push("To backtest a Pine Script® strategy on this market server-side, call quant_backtest_script.");
   }
   return { words: sentences.length ? ` ${sentences.join(" ")}` : "", tools };
 }
 
-function elsewhere(subject: string, url: string, extra = ""): ChartMarket {
-  const pivot = velaPivotHints();
+function elsewhere(subject: string, url: string, { extra = "", allowBacktest = true }: { extra?: string; allowBacktest?: boolean } = {}): ChartMarket {
+  const pivot = velaPivotHints({ allowBacktest });
   return {
     error: `${WHAT_IT_SHOWS} ${subject} is not one of them, so the chart did not open.${extra} Stocks, futures and forex are on Vela; give the user this link to open it there: ${url}${pivot.words}`,
     chart_url: url,
@@ -74,7 +74,11 @@ export async function chartMarket(typed: string, tf: Timeframe, { hip3 }: { hip3
   const parsed = parseMarket(typed, { hip3 });
   if ("error" in parsed) {
     const member = memberMarket(typed.trim());
-    if (member) return elsewhere(memberMarketWords(member), marketChartUrl(member, tf) ?? typedVelaUrl(typed, tf));
+    if (member) {
+      return elsewhere(memberMarketWords(member), marketChartUrl(member, tf) ?? typedVelaUrl(typed, tf), {
+        allowBacktest: member.source !== "cme",
+      });
+    }
     return { error: parsed.error };
   }
   // Binance pairs and Hyperliquid spot pairs are crypto by their shape; Hyperliquid's perpetuals are checked against its listing.
